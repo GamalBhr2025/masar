@@ -1,0 +1,22 @@
+# Secrets & signing keys (NEVER commit)
+mobile/android/key.properties
+mobile/android/keystore/
+*.jks
+*.keystore
+
+# Databases & logs
+backend/data/*.db
+backend/data/*.db-wal
+backend/data/*.db-shm
+*.log
+
+# Build outputs
+*.apk
+*.aab
+mobile/build/
+mobile/.dart_tool/
+mobile/.flutter-plugins*
+mobile/android/.gradle/
+mobile/ios/Pods/
+node_modules/
+.DS_Store

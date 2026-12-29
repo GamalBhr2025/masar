@@ -1,0 +1,162 @@
+import 'package:material_ui/material_ui.dart';
+import '../../core/models/models.dart';
+import '../../core/services/api_client.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/common_widgets.dart';
+import '../departments/departments_screen.dart';
+import '../employees/employees_screen.dart';
+import '../evaluations/evaluations_screen.dart';
+import '../notifications/notifications_screen.dart';
+import '../permissions/permissions_screen.dart';
+
+class MoreScreen extends StatelessWidget {
+  final MasarApiClient api;
+  final Employee currentUser;
+  final ValueChanged<int> onUnreadChanged;
+  final VoidCallback onLogout;
+
+  const MoreScreen({
+    super.key,
+    required this.api,
+    required this.currentUser,
+    required this.onUnreadChanged,
+    required this.onLogout,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                EmployeeAvatar(name: currentUser.fullName, hexColor: currentUser.avatarColor, radius: 26),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(currentUser.fullName, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
+                      Text('${currentUser.jobTitle} • ${currentUser.departmentName ?? ""}', style: const TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+                    ],
+                  ),
+                ),
+                StatusBadge(
+                  label: MasarLabels.role(currentUser.role),
+                  color: MasarLabels.roleColor(currentUser.role),
+                  backgroundColor: MasarLabels.roleBg(currentUser.role),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        _MenuCard(
+          icon: Icons.apartment_rounded,
+          color: AppColors.primary,
+          title: 'الأقسام ومديروها',
+          subtitle: 'عرض الأقسام، تعيين مدير لكل قسم، وإضافة أقسام جديدة',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => DepartmentsScreen(api: api, currentUser: currentUser, initialTab: 0)),
+          ),
+        ),
+        const SizedBox(height: 10),
+        _MenuCard(
+          icon: Icons.swap_horiz_rounded,
+          color: AppColors.secondary,
+          title: 'الطلبات الداخلية بين الأقسام',
+          subtitle: 'طلب قطع غيار أو معدات وتحويل الطلب من قسم لقسم',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => DepartmentsScreen(api: api, currentUser: currentUser, initialTab: 1)),
+          ),
+        ),
+        const SizedBox(height: 10),
+        _MenuCard(
+          icon: Icons.admin_panel_settings_outlined,
+          color: AppColors.purple,
+          title: 'إدارة صلاحيات الموظفين',
+          subtitle: 'تحديد وتعديل صلاحيات كل موظف بمفاتيح سهلة',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => PermissionsScreen(api: api, currentUser: currentUser)),
+          ),
+        ),
+        const SizedBox(height: 10),
+        _MenuCard(
+          icon: Icons.analytics_outlined,
+          color: AppColors.warning,
+          title: 'تقييم أداء الفنيين وأسباب الرفض',
+          subtitle: 'متابعة المهام المنجزة والمرفوضة وتقارير الفنيين',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => EvaluationsScreen(api: api)),
+          ),
+        ),
+        const SizedBox(height: 10),
+        _MenuCard(
+          icon: Icons.groups_outlined,
+          color: AppColors.success,
+          title: 'دليل الموظفين',
+          subtitle: 'عرض الفريق، الورديات، وإضافة موظف جديد',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => Scaffold(
+                appBar: AppBar(title: const Text('دليل الموظفين')),
+                body: EmployeesScreen(api: api, currentUser: currentUser),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        _MenuCard(
+          icon: Icons.notifications_outlined,
+          color: AppColors.info,
+          title: 'مركز الإشعارات والتذكيرات',
+          subtitle: 'تنبيهات المهام القريبة، الرفض، والطلبات الداخلية',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => NotificationsScreen(api: api, onUnreadChanged: onUnreadChanged)),
+          ),
+        ),
+        const SizedBox(height: 18),
+        OutlinedButton.icon(
+          onPressed: onLogout,
+          icon: const Icon(Icons.logout_rounded, color: AppColors.danger),
+          label: const Text('تسجيل الخروج', style: TextStyle(color: AppColors.danger)),
+        ),
+      ],
+    );
+  }
+}
+
+class _MenuCard extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _MenuCard({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: ListTile(
+        onTap: onTap,
+        leading: CircleAvatar(
+          backgroundColor: color.withValues(alpha: 0.14),
+          child: Icon(icon, color: color),
+        ),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+        subtitle: Text(subtitle, style: const TextStyle(fontSize: 12.5, color: AppColors.textSecondary)),
+        trailing: const Icon(Icons.chevron_left_rounded),
+      ),
+    );
+  }
+}

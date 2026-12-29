@@ -1,0 +1,266 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const defaultDbPath = path.resolve(__dirname, '../../data/masar.db');
+
+export function openDatabase(dbPath = process.env.DB_PATH || defaultDbPath) {
+  if (dbPath !== ':memory:') {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  }
+  const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA foreign_keys = ON;');
+  if (dbPath !== ':memory:') {
+    db.exec('PRAGMA journal_mode = WAL;');
+  }
+  migrate(db);
+  return db;
+}
+
+function ensureColumn(db, table, column, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+export function migrate(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS geofence_zones (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      address TEXT DEFAULT '',
+      lat REAL NOT NULL,
+      lng REAL NOT NULL,
+      radius_meters INTEGER NOT NULL DEFAULT 150,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS departments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      description TEXT DEFAULT '',
+      manager_id INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS shifts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      start_time TEXT NOT NULL,
+      end_time TEXT NOT NULL,
+      grace_minutes INTEGER NOT NULL DEFAULT 15
+    );
+
+    CREATE TABLE IF NOT EXISTS employees (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_code TEXT NOT NULL UNIQUE,
+      full_name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      phone TEXT DEFAULT '',
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('admin', 'supervisor', 'agent')),
+      job_title TEXT NOT NULL DEFAULT '',
+      department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+      shift_id INTEGER REFERENCES shifts(id) ON DELETE SET NULL,
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'on_leave', 'inactive')),
+      avatar_color TEXT NOT NULL DEFAULT '#0F766E',
+      current_lat REAL,
+      current_lng REAL,
+      location_updated_at TEXT,
+      permissions_json TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS tickets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ticket_number TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'دعم تقني',
+      priority TEXT NOT NULL DEFAULT 'medium' CHECK (priority IN ('low', 'medium', 'high', 'critical')),
+      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'waiting', 'resolved', 'closed')),
+      field_status TEXT NOT NULL DEFAULT 'assigned',
+      requester_name TEXT NOT NULL,
+      requester_contact TEXT DEFAULT '',
+      client_address TEXT DEFAULT '',
+      client_lat REAL,
+      client_lng REAL,
+      department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+      supervisor_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      assignee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      assistant_ids_json TEXT DEFAULT '[]',
+      rejection_reason TEXT DEFAULT '',
+      rejected_at TEXT,
+      transfer_history_json TEXT DEFAULT '[]',
+      created_by INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      sla_response_due_at TEXT NOT NULL,
+      sla_resolve_due_at TEXT NOT NULL,
+      first_responded_at TEXT,
+      started_trip_at TEXT,
+      arrived_at TEXT,
+      work_started_at TEXT,
+      completed_at TEXT,
+      departed_at TEXT,
+      resolved_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS ticket_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+      author_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      content TEXT NOT NULL,
+      is_internal INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS task_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+      author_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      summary TEXT NOT NULL,
+      parts_used TEXT DEFAULT '',
+      recommendations TEXT DEFAULT '',
+      duration_minutes INTEGER NOT NULL DEFAULT 0,
+      client_status TEXT NOT NULL DEFAULT 'completed',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS task_rejections (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+      employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+      supervisor_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      reason TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS attendance (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+      work_date TEXT NOT NULL,
+      check_in TEXT,
+      check_out TEXT,
+      status TEXT NOT NULL DEFAULT 'present' CHECK (status IN ('present', 'late', 'absent', 'leave')),
+      work_minutes INTEGER NOT NULL DEFAULT 0,
+      check_in_lat REAL,
+      check_in_lng REAL,
+      distance_meters INTEGER,
+      within_zone INTEGER NOT NULL DEFAULT 1,
+      zone_name TEXT DEFAULT '',
+      notes TEXT DEFAULT '',
+      UNIQUE(employee_id, work_date)
+    );
+
+    CREATE TABLE IF NOT EXISTS leave_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+      leave_type TEXT NOT NULL CHECK (leave_type IN ('annual', 'sick', 'emergency', 'permission')),
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+      reviewed_by INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      review_note TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      reviewed_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS internal_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_number TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      request_type TEXT NOT NULL DEFAULT 'spare_part',
+      priority TEXT NOT NULL DEFAULT 'medium' CHECK (priority IN ('low', 'medium', 'high', 'critical')),
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'in_progress', 'transferred', 'fulfilled', 'rejected')),
+      from_department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+      to_department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+      created_by INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      transfer_history_json TEXT DEFAULT '[]',
+      resolution_note TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'info' CHECK (kind IN ('ticket', 'sla', 'leave', 'attendance', 'request', 'nearby', 'evaluation', 'info')),
+      reference_id INTEGER,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+  `);
+
+  // Safe column upgrades for pre-existing v1 SQLite databases
+  ensureColumn(db, 'departments', 'manager_id', 'INTEGER');
+  ensureColumn(db, 'employees', 'current_lat', 'REAL');
+  ensureColumn(db, 'employees', 'current_lng', 'REAL');
+  ensureColumn(db, 'employees', 'location_updated_at', 'TEXT');
+  ensureColumn(db, 'employees', 'permissions_json', 'TEXT');
+  ensureColumn(db, 'tickets', 'field_status', "TEXT NOT NULL DEFAULT 'assigned'");
+  ensureColumn(db, 'tickets', 'client_address', "TEXT DEFAULT ''");
+  ensureColumn(db, 'tickets', 'client_lat', 'REAL');
+  ensureColumn(db, 'tickets', 'client_lng', 'REAL');
+  ensureColumn(db, 'tickets', 'supervisor_id', 'INTEGER');
+  ensureColumn(db, 'tickets', 'assistant_ids_json', "TEXT DEFAULT '[]'");
+  ensureColumn(db, 'tickets', 'rejection_reason', "TEXT DEFAULT ''");
+  ensureColumn(db, 'tickets', 'rejected_at', 'TEXT');
+  ensureColumn(db, 'tickets', 'transfer_history_json', "TEXT DEFAULT '[]'");
+  ensureColumn(db, 'tickets', 'started_trip_at', 'TEXT');
+  ensureColumn(db, 'tickets', 'arrived_at', 'TEXT');
+  ensureColumn(db, 'tickets', 'work_started_at', 'TEXT');
+  ensureColumn(db, 'tickets', 'completed_at', 'TEXT');
+  ensureColumn(db, 'tickets', 'departed_at', 'TEXT');
+  ensureColumn(db, 'attendance', 'check_in_lat', 'REAL');
+  ensureColumn(db, 'attendance', 'check_in_lng', 'REAL');
+  ensureColumn(db, 'attendance', 'distance_meters', 'INTEGER');
+  ensureColumn(db, 'attendance', 'within_zone', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn(db, 'attendance', 'zone_name', "TEXT DEFAULT ''");
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_employees_dept ON employees(department_id);
+    CREATE INDEX IF NOT EXISTS idx_employees_role ON employees(role);
+    CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
+    CREATE INDEX IF NOT EXISTS idx_tickets_field_status ON tickets(field_status);
+    CREATE INDEX IF NOT EXISTS idx_tickets_assignee ON tickets(assignee_id);
+    CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance(work_date);
+    CREATE INDEX IF NOT EXISTS idx_leave_status ON leave_requests(status);
+    CREATE INDEX IF NOT EXISTS idx_internal_req_status ON internal_requests(status);
+    CREATE INDEX IF NOT EXISTS idx_notifications_emp ON notifications(employee_id, is_read);
+  `);
+}
+
+export function createNotification(db, { employeeId, title, body, kind = 'info', referenceId = null }) {
+  if (!employeeId) return null;
+  const stmt = db.prepare(`
+    INSERT INTO notifications (employee_id, title, body, kind, reference_id, is_read, created_at)
+    VALUES (?, ?, ?, ?, ?, 0, ?)
+  `);
+  const info = stmt.run(employeeId, title, body, kind, referenceId, new Date().toISOString());
+  return Number(info.lastInsertRowid);
+}
+
+export function computeSlaDeadlines(priority, createdAtDate = new Date()) {
+  const rules = {
+    critical: { responseMin: 15, resolveMin: 120 },
+    high: { responseMin: 30, resolveMin: 240 },
+    medium: { responseMin: 120, resolveMin: 720 },
+    low: { responseMin: 240, resolveMin: 1440 },
+  };
+  const rule = rules[priority] || rules.medium;
+  const responseDue = new Date(createdAtDate.getTime() + rule.responseMin * 60_000);
+  const resolveDue = new Date(createdAtDate.getTime() + rule.resolveMin * 60_000);
+  return {
+    slaResponseDueAt: responseDue.toISOString(),
+    slaResolveDueAt: resolveDue.toISOString(),
+  };
+}

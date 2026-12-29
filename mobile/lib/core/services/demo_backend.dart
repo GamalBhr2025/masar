@@ -1,0 +1,1270 @@
+import '../models/models.dart';
+
+/// Full offline v2 demo store so every requested feature can be tested
+/// directly inside the APK without running a backend server first.
+class MasarDemoBackend {
+  MasarDemoBackend() {
+    _seed();
+  }
+
+  Employee? currentUser;
+  late GeofenceZone _zone;
+  late List<PermissionDefinition> _permDefs;
+  late List<Department> _departments;
+  late List<Shift> _shifts;
+  late List<Employee> _employees;
+  late List<Map<String, dynamic>> _tickets;
+  late List<Map<String, dynamic>> _notes;
+  late List<Map<String, dynamic>> _reports;
+  late List<Map<String, dynamic>> _rejections;
+  late List<Map<String, dynamic>> _attendance;
+  late List<Map<String, dynamic>> _leaves;
+  late List<Map<String, dynamic>> _internalRequests;
+  late List<Map<String, dynamic>> _notifications;
+
+  int _nextTicketId = 6;
+  int _nextNoteId = 4;
+  int _nextReportId = 2;
+  int _nextRejId = 2;
+  int _nextEmpId = 7;
+  int _nextDeptId = 5;
+  int _nextReqId = 3;
+  int _nextLeaveId = 3;
+  int _nextNotifId = 4;
+
+  static Map<String, bool> _defaultsForRole(String role) {
+    if (role == 'admin') {
+      return {
+        'manage_geofence': true,
+        'view_map': true,
+        'manage_tasks': true,
+        'accept_reject_tasks': true,
+        'view_evaluations': true,
+        'manage_departments': true,
+        'manage_internal_requests': true,
+        'approve_leaves': true,
+        'manage_employees': true,
+        'manage_permissions': true,
+      };
+    }
+    if (role == 'supervisor') {
+      return {
+        'manage_geofence': false,
+        'view_map': true,
+        'manage_tasks': true,
+        'accept_reject_tasks': true,
+        'view_evaluations': true,
+        'manage_departments': false,
+        'manage_internal_requests': true,
+        'approve_leaves': true,
+        'manage_employees': true,
+        'manage_permissions': false,
+      };
+    }
+    return {
+      'manage_geofence': false,
+      'view_map': false,
+      'manage_tasks': false,
+      'accept_reject_tasks': true,
+      'view_evaluations': false,
+      'manage_departments': false,
+      'manage_internal_requests': true,
+      'approve_leaves': false,
+      'manage_employees': false,
+      'manage_permissions': false,
+    };
+  }
+
+  void _seed() {
+    final now = DateTime.now();
+    String ago(int m) => now.subtract(Duration(minutes: m)).toIso8601String();
+    String ahead(int m) => now.add(Duration(minutes: m)).toIso8601String();
+    final today = now.toIso8601String().substring(0, 10);
+    final nextWeek = now.add(const Duration(days: 5)).toIso8601String().substring(0, 10);
+
+    _zone = const GeofenceZone(
+      id: 1,
+      name: 'المقر الرئيسي للشركة — القاهرة',
+      address: 'وسط البلد، ميدان التحرير، مبنى مسار',
+      lat: 30.0444,
+      lng: 31.2357,
+      radiusMeters: 250,
+    );
+
+    _permDefs = const [
+      PermissionDefinition(key: 'manage_geofence', label: 'إدارة نطاق الحضور (الزون)', group: 'الحضور'),
+      PermissionDefinition(key: 'view_map', label: 'متابعة خريطة تحركات الفنيين', group: 'الميدان'),
+      PermissionDefinition(key: 'manage_tasks', label: 'إنشاء وتحويل المهام وإسناد المساعدين', group: 'المهام'),
+      PermissionDefinition(key: 'accept_reject_tasks', label: 'قبول/رفض المهام وتحديث الحالة والتقارير', group: 'المهام'),
+      PermissionDefinition(key: 'view_evaluations', label: 'عرض تقييمات الفنيين وأسباب الرفض', group: 'التقارير'),
+      PermissionDefinition(key: 'manage_departments', label: 'إدارة الأقسام وتعيين مديريها', group: 'الإدارة'),
+      PermissionDefinition(key: 'manage_internal_requests', label: 'إدارة وتحويل الطلبات الداخلية بين الأقسام', group: 'الطلبات'),
+      PermissionDefinition(key: 'approve_leaves', label: 'اعتماد ورفض طلبات الإجازة', group: 'الحضور'),
+      PermissionDefinition(key: 'manage_employees', label: 'إضافة وتعديل بيانات الموظفين', group: 'الإدارة'),
+      PermissionDefinition(key: 'manage_permissions', label: 'تعديل صلاحيات الموظفين', group: 'الإدارة'),
+    ];
+
+    _departments = const [
+      Department(
+        id: 1,
+        name: 'الدعم الفني والصيانة',
+        description: 'استقبال وحل بلاغات العملاء والصيانة الميدانية',
+        managerId: 2,
+        managerName: 'سارة العلي',
+        employeeCount: 3,
+        openTickets: 2,
+        incomingRequests: 0,
+      ),
+      Department(
+        id: 2,
+        name: 'الشبكات والبنية التحتية',
+        description: 'إدارة الخوادم والشبكات والأمن السيبراني',
+        managerId: 5,
+        managerName: 'عمر فاروق',
+        employeeCount: 1,
+        openTickets: 2,
+        incomingRequests: 1,
+      ),
+      Department(
+        id: 3,
+        name: 'المشتريات والمخازن',
+        description: 'توفير قطع الغيار والمعدات وإدارة المخزون',
+        managerId: 4,
+        managerName: 'منى حسن',
+        employeeCount: 1,
+        openTickets: 0,
+        incomingRequests: 1,
+      ),
+      Department(
+        id: 4,
+        name: 'الإدارة والتشغيل',
+        description: 'الإشراف العام وإدارة الموارد البشرية',
+        managerId: 1,
+        managerName: 'أحمد المنصور',
+        employeeCount: 1,
+        openTickets: 0,
+        incomingRequests: 0,
+      ),
+    ];
+
+    _shifts = const [
+      Shift(id: 1, name: 'الوردية الصباحية', startTime: '08:30', endTime: '16:30'),
+      Shift(id: 2, name: 'الوردية المسائية', startTime: '16:00', endTime: '00:00'),
+      Shift(id: 3, name: 'وردية المناوبة الليلية', startTime: '00:00', endTime: '08:00'),
+    ];
+
+    _employees = [
+      Employee(
+        id: 1,
+        employeeCode: 'MSR-101',
+        fullName: 'أحمد المنصور',
+        email: 'admin@masar.local',
+        phone: '+20 100 111 2201',
+        role: 'admin',
+        jobTitle: 'مدير تقنية المعلومات والتشغيل',
+        departmentId: 4,
+        departmentName: 'الإدارة والتشغيل',
+        shiftId: 1,
+        shiftName: 'الوردية الصباحية',
+        shiftStartTime: '08:30',
+        shiftEndTime: '16:30',
+        status: 'active',
+        avatarColor: '#0F766E',
+        currentLat: 30.0445,
+        currentLng: 31.2356,
+        permissions: _defaultsForRole('admin'),
+      ),
+      Employee(
+        id: 2,
+        employeeCode: 'MSR-102',
+        fullName: 'سارة العلي',
+        email: 'supervisor@masar.local',
+        phone: '+20 100 111 2202',
+        role: 'supervisor',
+        jobTitle: 'مشرفة فريق الدعم والصيانة',
+        departmentId: 1,
+        departmentName: 'الدعم الفني والصيانة',
+        shiftId: 1,
+        shiftName: 'الوردية الصباحية',
+        shiftStartTime: '08:30',
+        shiftEndTime: '16:30',
+        status: 'active',
+        avatarColor: '#0369A1',
+        currentLat: 30.0450,
+        currentLng: 31.2362,
+        permissions: _defaultsForRole('supervisor'),
+      ),
+      Employee(
+        id: 3,
+        employeeCode: 'MSR-103',
+        fullName: 'خالد إبراهيم',
+        email: 'agent@masar.local',
+        phone: '+20 100 111 2203',
+        role: 'agent',
+        jobTitle: 'مهندس دعم فني أول',
+        departmentId: 1,
+        departmentName: 'الدعم الفني والصيانة',
+        shiftId: 1,
+        shiftName: 'الوردية الصباحية',
+        shiftStartTime: '08:30',
+        shiftEndTime: '16:30',
+        status: 'active',
+        avatarColor: '#7C3AED',
+        activeTickets: 1,
+        currentLat: 30.0561,
+        currentLng: 31.2420,
+        permissions: _defaultsForRole('agent'),
+      ),
+      Employee(
+        id: 4,
+        employeeCode: 'MSR-104',
+        fullName: 'منى حسن',
+        email: 'mona@masar.local',
+        phone: '+20 100 111 2204',
+        role: 'agent',
+        jobTitle: 'مديرة المشتريات والمخازن',
+        departmentId: 3,
+        departmentName: 'المشتريات والمخازن',
+        shiftId: 1,
+        shiftName: 'الوردية الصباحية',
+        shiftStartTime: '08:30',
+        shiftEndTime: '16:30',
+        status: 'active',
+        avatarColor: '#BE185D',
+        currentLat: 30.0441,
+        currentLng: 31.2359,
+        permissions: _defaultsForRole('agent'),
+      ),
+      Employee(
+        id: 5,
+        employeeCode: 'MSR-105',
+        fullName: 'عمر فاروق',
+        email: 'omar@masar.local',
+        phone: '+20 100 111 2205',
+        role: 'agent',
+        jobTitle: 'مهندس شبكات ومناوبة',
+        departmentId: 2,
+        departmentName: 'الشبكات والبنية التحتية',
+        shiftId: 2,
+        shiftName: 'الوردية المسائية',
+        shiftStartTime: '16:00',
+        shiftEndTime: '00:00',
+        status: 'active',
+        avatarColor: '#B45309',
+        activeTickets: 1,
+        currentLat: 30.0620,
+        currentLng: 31.2485,
+        permissions: _defaultsForRole('agent'),
+      ),
+      Employee(
+        id: 6,
+        employeeCode: 'MSR-106',
+        fullName: 'نور الدين سامي',
+        email: 'nour@masar.local',
+        phone: '+20 100 111 2206',
+        role: 'agent',
+        jobTitle: 'فني دعم ميداني',
+        departmentId: 1,
+        departmentName: 'الدعم الفني والصيانة',
+        shiftId: 2,
+        shiftName: 'الوردية المسائية',
+        shiftStartTime: '16:00',
+        shiftEndTime: '00:00',
+        status: 'active',
+        avatarColor: '#047857',
+        currentLat: 30.0398,
+        currentLng: 31.2290,
+        permissions: _defaultsForRole('agent'),
+      ),
+    ];
+
+    _tickets = [
+      {
+        'id': 1,
+        'ticket_number': 'TK-2041',
+        'title': 'توقف خادم البريد الداخلي — فرع وسط البلد',
+        'description': 'المستخدمون لا يستطيعون إرسال أو استقبال البريد منذ الساعة التاسعة صباحاً.',
+        'category': 'شبكات وخوادم',
+        'priority': 'critical',
+        'status': 'in_progress',
+        'field_status': 'work_started',
+        'requester_name': 'شركة النيل المالية',
+        'requester_contact': 'ext 402',
+        'client_address': 'شارع طلعت حرب، وسط البلد',
+        'client_lat': 30.0628,
+        'client_lng': 31.2492,
+        'department_id': 2,
+        'department_name': 'الشبكات والبنية التحتية',
+        'supervisor_id': 2,
+        'supervisor_name': 'سارة العلي',
+        'assignee_id': 5,
+        'assignee_name': 'عمر فاروق',
+        'assignee_color': '#B45309',
+        'assistant_ids': [6],
+        'rejection_reason': '',
+        'transfer_history': <Map<String, dynamic>>[],
+        'sla_state': 'at_risk',
+        'sla_response_due_at': ago(30),
+        'sla_resolve_due_at': ahead(45),
+        'resolve_minutes_remaining': 45,
+        'notes_count': 2,
+        'reports_count': 0,
+        'created_at': ago(90),
+      },
+      {
+        'id': 2,
+        'ticket_number': 'TK-2042',
+        'title': 'صيانة جهاز نقاط البيع — مول التحرير',
+        'description': 'توقف قارئ البطاقات بعد تحديث النظام، يحتاج فحص واستبدال الكابل.',
+        'category': 'أجهزة ومعدات',
+        'priority': 'high',
+        'status': 'open',
+        'field_status': 'arrived',
+        'requester_name': 'متجر السلام',
+        'requester_contact': '01002223344',
+        'client_address': 'ميدان رمسيس، القاهرة',
+        'client_lat': 30.0575,
+        'client_lng': 31.2435,
+        'department_id': 1,
+        'department_name': 'الدعم الفني والصيانة',
+        'supervisor_id': 2,
+        'supervisor_name': 'سارة العلي',
+        'assignee_id': 3,
+        'assignee_name': 'خالد إبراهيم',
+        'assignee_color': '#7C3AED',
+        'assistant_ids': <int>[],
+        'rejection_reason': '',
+        'transfer_history': <Map<String, dynamic>>[],
+        'sla_state': 'on_track',
+        'sla_response_due_at': ahead(30),
+        'sla_resolve_due_at': ahead(150),
+        'resolve_minutes_remaining': 150,
+        'notes_count': 0,
+        'reports_count': 0,
+        'created_at': ago(110),
+      },
+      {
+        'id': 3,
+        'ticket_number': 'TK-2043',
+        'title': 'تركيب نقطة شبكة لاسلكية إضافية',
+        'description': 'توسعة تغطية الإنترنت في الدور الثالث ومراقبة سرعة الاتصال.',
+        'category': 'شبكات وخوادم',
+        'priority': 'medium',
+        'status': 'open',
+        'field_status': 'assigned',
+        'requester_name': 'مجموعة الأمل للاستشارات',
+        'requester_contact': '01009998877',
+        'client_address': 'قصر العيني — قريب من خالد إبراهيم',
+        'client_lat': 30.0589,
+        'client_lng': 31.2401,
+        'department_id': 1,
+        'department_name': 'الدعم الفني والصيانة',
+        'supervisor_id': 2,
+        'supervisor_name': 'سارة العلي',
+        'assignee_id': null,
+        'assignee_name': null,
+        'assignee_color': null,
+        'assistant_ids': <int>[],
+        'rejection_reason': '',
+        'transfer_history': <Map<String, dynamic>>[],
+        'sla_state': 'on_track',
+        'sla_response_due_at': ahead(80),
+        'sla_resolve_due_at': ahead(460),
+        'resolve_minutes_remaining': 460,
+        'notes_count': 1,
+        'reports_count': 0,
+        'created_at': ago(35),
+      },
+      {
+        'id': 4,
+        'ticket_number': 'TK-2044',
+        'title': 'فحص طابعة العقود واستبدال وحدة السحب',
+        'description': 'ساحب الورق لا يعمل بشكل مستقر وتم إنهاء الفحص وإصدار التقرير.',
+        'category': 'أجهزة ومعدات',
+        'priority': 'medium',
+        'status': 'resolved',
+        'field_status': 'departed',
+        'requester_name': 'مكتب الشروق القانوني',
+        'requester_contact': '01223334455',
+        'client_address': 'جاردن سيتي، القاهرة',
+        'client_lat': 30.0365,
+        'client_lng': 31.2310,
+        'department_id': 1,
+        'department_name': 'الدعم الفني والصيانة',
+        'supervisor_id': 2,
+        'supervisor_name': 'سارة العلي',
+        'assignee_id': 3,
+        'assignee_name': 'خالد إبراهيم',
+        'assignee_color': '#7C3AED',
+        'assistant_ids': <int>[],
+        'rejection_reason': '',
+        'transfer_history': <Map<String, dynamic>>[],
+        'sla_state': 'on_track',
+        'sla_response_due_at': ago(480),
+        'sla_resolve_due_at': ahead(120),
+        'resolve_minutes_remaining': 0,
+        'notes_count': 0,
+        'reports_count': 1,
+        'created_at': ago(520),
+      },
+      {
+        'id': 5,
+        'ticket_number': 'TK-2045',
+        'title': 'تحديث أنظمة الحماية — فرع الدقي',
+        'description': 'مهمة قريبة من الفني نور الدين، بانتظار الإسناد السريع.',
+        'category': 'أمن المعلومات',
+        'priority': 'high',
+        'status': 'open',
+        'field_status': 'assigned',
+        'requester_name': 'المركز الطبي الحديث',
+        'requester_contact': '01114445566',
+        'client_address': 'الدقي — بالقرب من نور الدين سامي',
+        'client_lat': 30.0412,
+        'client_lng': 31.2268,
+        'department_id': 2,
+        'department_name': 'الشبكات والبنية التحتية',
+        'supervisor_id': 2,
+        'supervisor_name': 'سارة العلي',
+        'assignee_id': null,
+        'assignee_name': null,
+        'assignee_color': null,
+        'assistant_ids': <int>[],
+        'rejection_reason': '',
+        'transfer_history': <Map<String, dynamic>>[],
+        'sla_state': 'on_track',
+        'sla_response_due_at': ahead(20),
+        'sla_resolve_due_at': ahead(210),
+        'resolve_minutes_remaining': 210,
+        'notes_count': 0,
+        'reports_count': 0,
+        'created_at': ago(25),
+      },
+    ];
+
+    _notes = [
+      {
+        'id': 1,
+        'ticket_id': 1,
+        'content': 'تم فحص خادم SMTP وجارٍ إعادة ضبط الذاكرة المؤقتة.',
+        'is_internal': true,
+        'author_name': 'عمر فاروق',
+        'author_role': 'agent',
+        'author_color': '#B45309',
+        'created_at': ago(35),
+      },
+      {
+        'id': 2,
+        'ticket_id': 1,
+        'content': 'تم إرسال الفني المساعد نور الدين لدعم الكابلات.',
+        'is_internal': true,
+        'author_name': 'سارة العلي',
+        'author_role': 'supervisor',
+        'author_color': '#0369A1',
+        'created_at': ago(25),
+      },
+      {
+        'id': 3,
+        'ticket_id': 3,
+        'content': 'بانتظار إسناد الفني الأقرب لموقع العميل.',
+        'is_internal': true,
+        'author_name': 'سارة العلي',
+        'author_role': 'supervisor',
+        'author_color': '#0369A1',
+        'created_at': ago(15),
+      },
+    ];
+
+    _reports = [
+      {
+        'id': 1,
+        'ticket_id': 4,
+        'author_id': 3,
+        'author_name': 'خالد إبراهيم',
+        'author_color': '#7C3AED',
+        'summary': 'تم استبدال بكرة سحب الورق وتنظيف المسار الداخلي واختبار 30 صفحة بنجاح.',
+        'parts_used': 'بكرة سحب ورق أصلية × 1',
+        'recommendations': 'تنظيف دوري للطابعة كل 3 أشهر.',
+        'duration_minutes': 65,
+        'client_status': 'راضٍ ومكتمل',
+        'created_at': ago(385),
+      },
+    ];
+
+    _rejections = [
+      {
+        'id': 1,
+        'ticket_id': 3,
+        'ticket_number': 'TK-2043',
+        'ticket_title': 'تركيب نقطة شبكة لاسلكية إضافية',
+        'employee_id': 6,
+        'employee_name': 'نور الدين سامي',
+        'reason': 'تعارض الموعد مع مهمة طارئة سابقة في منطقة أخرى.',
+        'created_at': ago(210),
+      },
+    ];
+
+    _attendance = [
+      {
+        'id': 1,
+        'employee_id': 2,
+        'employee_name': 'سارة العلي',
+        'job_title': 'مشرفة فريق الدعم والصيانة',
+        'avatar_color': '#0369A1',
+        'work_date': today,
+        'check_in': '${today}T08:28:00.000Z',
+        'check_out': null,
+        'status': 'present',
+        'work_minutes': 0,
+        'distance_meters': 49,
+        'within_zone': true,
+        'zone_name': _zone.name,
+        'notes': '',
+      },
+      {
+        'id': 2,
+        'employee_id': 3,
+        'employee_name': 'خالد إبراهيم',
+        'job_title': 'مهندس دعم فني أول',
+        'avatar_color': '#7C3AED',
+        'work_date': today,
+        'check_in': '${today}T08:52:00.000Z',
+        'check_out': null,
+        'status': 'late',
+        'work_minutes': 0,
+        'distance_meters': 86,
+        'within_zone': true,
+        'zone_name': _zone.name,
+        'notes': 'تأخر بسيط',
+      },
+      {
+        'id': 3,
+        'employee_id': 4,
+        'employee_name': 'منى حسن',
+        'job_title': 'مديرة المشتريات والمخازن',
+        'avatar_color': '#BE185D',
+        'work_date': today,
+        'check_in': '${today}T08:30:00.000Z',
+        'check_out': null,
+        'status': 'present',
+        'work_minutes': 0,
+        'distance_meters': 30,
+        'within_zone': true,
+        'zone_name': _zone.name,
+        'notes': '',
+      },
+    ];
+
+    _leaves = [
+      {
+        'id': 1,
+        'employee_id': 3,
+        'employee_name': 'خالد إبراهيم',
+        'department_name': 'الدعم الفني والصيانة',
+        'leave_type': 'emergency',
+        'start_date': nextWeek,
+        'end_date': nextWeek,
+        'reason': 'ظرف عائلي طارئ',
+        'status': 'pending',
+        'reviewer_name': null,
+        'review_note': '',
+      },
+      {
+        'id': 2,
+        'employee_id': 4,
+        'employee_name': 'منى حسن',
+        'department_name': 'المشتريات والمخازن',
+        'leave_type': 'permission',
+        'start_date': today,
+        'end_date': today,
+        'reason': 'إذن انصراف مبكر لموعد طبي',
+        'status': 'pending',
+        'reviewer_name': null,
+        'review_note': '',
+      },
+    ];
+
+    _internalRequests = [
+      {
+        'id': 1,
+        'request_number': 'REQ-301',
+        'title': 'طلب قطعة غيار: وحدة طاقة Power Supply 650W',
+        'description': 'مطلوب توفير وحدة طاقة احتياطية لصيانة خادم البريد الرئيسي في التذكرة TK-2041.',
+        'request_type': 'spare_part',
+        'priority': 'high',
+        'status': 'pending',
+        'from_department_id': 1,
+        'from_department_name': 'الدعم الفني والصيانة',
+        'to_department_id': 3,
+        'to_department_name': 'المشتريات والمخازن',
+        'creator_name': 'سارة العلي',
+        'transfer_history': <Map<String, dynamic>>[],
+        'resolution_note': '',
+        'created_at': ago(55),
+      },
+      {
+        'id': 2,
+        'request_number': 'REQ-302',
+        'title': 'تجهيز 3 أجهزة راوتر للتركيب الميداني',
+        'description': 'مطلوب تهيئة الإعدادات الأمنية وتمريرها من المخازن إلى فريق الشبكات.',
+        'request_type': 'equipment',
+        'priority': 'medium',
+        'status': 'in_progress',
+        'from_department_id': 3,
+        'from_department_name': 'المشتريات والمخازن',
+        'to_department_id': 2,
+        'to_department_name': 'الشبكات والبنية التحتية',
+        'creator_name': 'منى حسن',
+        'transfer_history': [
+          {
+            'from': 'الدعم الفني والصيانة',
+            'to': 'الشبكات والبنية التحتية',
+            'by': 'أحمد المنصور',
+            'reason': 'إعداد الأجهزة الأمنية يخص قسم الشبكات',
+            'at': ago(40),
+          },
+        ],
+        'resolution_note': '',
+        'created_at': ago(150),
+      },
+    ];
+
+    _notifications = [
+      {
+        'id': 1,
+        'title': 'مهمة قريبة من الفني خالد إبراهيم',
+        'body': 'التذكرة TK-2043 تبعد 0.36 كم فقط عن موقع خالد إبراهيم الحالي.',
+        'kind': 'nearby',
+        'reference_id': 3,
+        'is_read': false,
+        'created_at': ago(20),
+      },
+      {
+        'id': 2,
+        'title': 'تم رفض مهمة — نور الدين سامي',
+        'body': 'رفض التذكرة TK-2043. السبب: تعارض الموعد مع مهمة طارئة سابقة.',
+        'kind': 'evaluation',
+        'reference_id': 3,
+        'is_read': false,
+        'created_at': ago(205),
+      },
+      {
+        'id': 3,
+        'title': 'طلب داخلي جديد من الصيانة إلى المشتريات',
+        'body': 'REQ-301: طلب قطعة غيار وحدة طاقة Power Supply 650W.',
+        'kind': 'request',
+        'reference_id': 1,
+        'is_read': false,
+        'created_at': ago(50),
+      },
+    ];
+  }
+
+  Ticket _hydrateTicket(Map<String, dynamic> raw) {
+    final ids = (raw['assistant_ids'] as List<dynamic>? ?? []).map((e) => e as int).toList();
+    final assistants = _employees
+        .where((e) => ids.contains(e.id))
+        .map((e) => {'id': e.id, 'full_name': e.fullName, 'avatar_color': e.avatarColor})
+        .toList();
+    return Ticket.fromJson({...raw, 'assistants': assistants});
+  }
+
+  Employee loginByEmail(String email) {
+    final normalized = email.trim().toLowerCase();
+    final found = _employees.firstWhere(
+      (e) => e.email.toLowerCase() == normalized,
+      orElse: () => _employees.first,
+    );
+    currentUser = found;
+    return found;
+  }
+
+  GeofenceZone getGeofence() => _zone;
+
+  GeofenceZone saveGeofence({
+    required String name,
+    required String address,
+    required double lat,
+    required double lng,
+    required int radiusMeters,
+  }) {
+    _zone = GeofenceZone(
+      id: _zone.id,
+      name: name,
+      address: address,
+      lat: lat,
+      lng: lng,
+      radiusMeters: radiusMeters,
+    );
+    return _zone;
+  }
+
+  List<PermissionDefinition> getPermissionDefs() => _permDefs;
+
+  Employee updatePermissions(int employeeId, Map<String, bool> permissions) {
+    final idx = _employees.indexWhere((e) => e.id == employeeId);
+    final updated = _employees[idx].copyWith(permissions: {..._employees[idx].permissions, ...permissions});
+    _employees[idx] = updated;
+    if (currentUser?.id == employeeId) currentUser = updated;
+    return updated;
+  }
+
+  void updateEmployeeLocation(int employeeId, double lat, double lng) {
+    final idx = _employees.indexWhere((e) => e.id == employeeId);
+    if (idx < 0) return;
+    _employees[idx] = _employees[idx].copyWith(currentLat: lat, currentLng: lng);
+  }
+
+  DashboardData getDashboard() {
+    final open = _tickets.where((t) => t['status'] == 'open').length;
+    final inProg = _tickets.where((t) => t['status'] == 'in_progress').length;
+    final waiting = _tickets.where((t) => t['status'] == 'waiting').length;
+    final resolved = _tickets.where((t) => t['status'] == 'resolved' || t['status'] == 'closed').length;
+    final criticalOpen = _tickets
+        .where((t) => t['priority'] == 'critical' && t['status'] != 'resolved' && t['status'] != 'closed')
+        .length;
+    final unassigned = _tickets
+        .where((t) => t['assignee_id'] == null && t['status'] != 'resolved' && t['status'] != 'closed')
+        .length;
+    final present = _attendance.where((a) => a['status'] == 'present' || a['status'] == 'late').length;
+    final late = _attendance.where((a) => a['status'] == 'late').length;
+    final pendingLeaves = _leaves.where((l) => l['status'] == 'pending').length;
+    final unread = _notifications.where((n) => n['is_read'] == false).length;
+
+    final workload = _employees.where((e) => e.role != 'admin').map((e) {
+      final active = _tickets
+          .where((t) => t['assignee_id'] == e.id && t['status'] != 'resolved' && t['status'] != 'closed')
+          .length;
+      final done = _tickets
+          .where((t) => t['assignee_id'] == e.id && (t['status'] == 'resolved' || t['status'] == 'closed'))
+          .length;
+      return TeamWorkloadItem(
+        id: e.id,
+        fullName: e.fullName,
+        jobTitle: e.jobTitle,
+        avatarColor: e.avatarColor,
+        activeTickets: active,
+        resolvedTickets: done,
+      );
+    }).toList();
+
+    return DashboardData(
+      totalEmployees: _employees.length,
+      presentToday: present,
+      lateToday: late,
+      pendingLeaves: pendingLeaves,
+      totalTickets: _tickets.length,
+      openCount: open,
+      inProgressCount: inProg,
+      waitingCount: waiting,
+      resolvedCount: resolved,
+      criticalOpen: criticalOpen,
+      unassignedCount: unassigned,
+      slaComplianceRate: 92,
+      avgResponseMinutes: 18,
+      avgResolveMinutes: 115,
+      unreadNotifications: unread,
+      teamWorkload: workload,
+      urgentTickets: _tickets.where((t) => t['status'] != 'resolved' && t['status'] != 'closed').take(4).toList(),
+    );
+  }
+
+  List<Department> getDepartments() => _departments;
+  List<Shift> getShifts() => _shifts;
+
+  Department createDepartment({required String name, required String description, int? managerId}) {
+    final mgr = _employees.where((e) => e.id == managerId).firstOrNull;
+    final d = Department(
+      id: _nextDeptId++,
+      name: name,
+      description: description,
+      managerId: mgr?.id,
+      managerName: mgr?.fullName,
+    );
+    _departments = [..._departments, d];
+    return d;
+  }
+
+  Department updateDepartmentManager(int deptId, int? managerId) {
+    final mgr = _employees.where((e) => e.id == managerId).firstOrNull;
+    final idx = _departments.indexWhere((d) => d.id == deptId);
+    final old = _departments[idx];
+    final updated = Department(
+      id: old.id,
+      name: old.name,
+      description: old.description,
+      managerId: mgr?.id,
+      managerName: mgr?.fullName,
+      employeeCount: old.employeeCount,
+      openTickets: old.openTickets,
+      incomingRequests: old.incomingRequests,
+    );
+    _departments = List<Department>.from(_departments)..[idx] = updated;
+    return updated;
+  }
+
+  List<Employee> getEmployees({int? departmentId, String? search}) {
+    return _employees.where((e) {
+      if (departmentId != null && e.departmentId != departmentId) return false;
+      if (search != null && search.trim().isNotEmpty) {
+        final s = search.trim();
+        if (!e.fullName.contains(s) && !e.email.contains(s) && !e.jobTitle.contains(s)) return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  Employee createEmployee(Map<String, dynamic> p) {
+    final id = _nextEmpId++;
+    final dept = _departments.where((d) => d.id == p['department_id']).firstOrNull;
+    final shift = _shifts.where((s) => s.id == p['shift_id']).firstOrNull;
+    final role = (p['role'] ?? 'agent') as String;
+    final emp = Employee(
+      id: id,
+      employeeCode: 'MSR-${100 + id}',
+      fullName: (p['full_name'] ?? '') as String,
+      email: (p['email'] ?? '') as String,
+      phone: (p['phone'] ?? '') as String,
+      role: role,
+      jobTitle: (p['job_title'] ?? 'فني دعم فني') as String,
+      departmentId: dept?.id,
+      departmentName: dept?.name,
+      shiftId: shift?.id,
+      shiftName: shift?.name,
+      shiftStartTime: shift?.startTime,
+      shiftEndTime: shift?.endTime,
+      status: 'active',
+      avatarColor: '#0284C7',
+      currentLat: _zone.lat + 0.004,
+      currentLng: _zone.lng + 0.004,
+      permissions: _defaultsForRole(role),
+    );
+    _employees = [..._employees, emp];
+    return emp;
+  }
+
+  List<Ticket> getTickets({String? status, String? search}) {
+    return _tickets.where((t) {
+      if (status != null && status.isNotEmpty && t['status'] != status) return false;
+      if (search != null && search.trim().isNotEmpty) {
+        final s = search.trim().toLowerCase();
+        final hit = (t['title'] as String).toLowerCase().contains(s) ||
+            (t['ticket_number'] as String).toLowerCase().contains(s) ||
+            (t['requester_name'] as String).toLowerCase().contains(s);
+        if (!hit) return false;
+      }
+      return true;
+    }).map(_hydrateTicket).toList();
+  }
+
+  (Ticket, List<TicketNote>, List<TaskReport>, List<TaskRejection>) getTicketDetail(int id) {
+    final raw = _tickets.firstWhere((t) => t['id'] == id);
+    final notes = _notes.where((n) => n['ticket_id'] == id).map(TicketNote.fromJson).toList();
+    final reports = _reports.where((r) => r['ticket_id'] == id).map(TaskReport.fromJson).toList();
+    final rejs = _rejections.where((r) => r['ticket_id'] == id).map(TaskRejection.fromJson).toList();
+    return (_hydrateTicket(raw), notes, reports, rejs);
+  }
+
+  Ticket createTicket(Map<String, dynamic> p) {
+    final id = _nextTicketId++;
+    final assignee = _employees.where((e) => e.id == p['assignee_id']).firstOrNull;
+    final sup = _employees.where((e) => e.id == (p['supervisor_id'] ?? currentUser?.id)).firstOrNull;
+    final now = DateTime.now();
+    final raw = <String, dynamic>{
+      'id': id,
+      'ticket_number': 'TK-${2040 + id}',
+      'title': (p['title'] ?? '') as String,
+      'description': (p['description'] ?? '') as String,
+      'category': (p['category'] ?? 'دعم تقني') as String,
+      'priority': (p['priority'] ?? 'medium') as String,
+      'status': 'open',
+      'field_status': 'assigned',
+      'requester_name': (p['requester_name'] ?? '') as String,
+      'requester_contact': (p['requester_contact'] ?? '') as String,
+      'client_address': (p['client_address'] ?? '') as String,
+      'client_lat': p['client_lat'] ?? (_zone.lat + 0.01),
+      'client_lng': p['client_lng'] ?? (_zone.lng + 0.008),
+      'department_id': currentUser?.departmentId ?? 1,
+      'department_name': currentUser?.departmentName ?? 'الدعم الفني والصيانة',
+      'supervisor_id': sup?.id,
+      'supervisor_name': sup?.fullName,
+      'assignee_id': assignee?.id,
+      'assignee_name': assignee?.fullName,
+      'assignee_color': assignee?.avatarColor,
+      'assistant_ids': <int>[],
+      'rejection_reason': '',
+      'transfer_history': <Map<String, dynamic>>[],
+      'sla_state': 'on_track',
+      'sla_response_due_at': now.add(const Duration(minutes: 60)).toIso8601String(),
+      'sla_resolve_due_at': now.add(const Duration(minutes: 240)).toIso8601String(),
+      'resolve_minutes_remaining': 240,
+      'notes_count': 0,
+      'reports_count': 0,
+      'created_at': now.toIso8601String(),
+    };
+    _tickets = [raw, ..._tickets];
+    return _hydrateTicket(raw);
+  }
+
+  Ticket updateTicket(int id, Map<String, dynamic> p) {
+    final idx = _tickets.indexWhere((t) => t['id'] == id);
+    final updated = Map<String, dynamic>.from(_tickets[idx]);
+    if (p.containsKey('status')) updated['status'] = p['status'];
+    if (p.containsKey('assignee_id')) {
+      final assignee = _employees.where((e) => e.id == p['assignee_id']).firstOrNull;
+      updated['assignee_id'] = assignee?.id;
+      updated['assignee_name'] = assignee?.fullName;
+      updated['assignee_color'] = assignee?.avatarColor;
+    }
+    _tickets[idx] = updated;
+    return _hydrateTicket(updated);
+  }
+
+  Ticket updateFieldStatus(int id, String fieldStatus, {String rejectionReason = ''}) {
+    final idx = _tickets.indexWhere((t) => t['id'] == id);
+    final u = Map<String, dynamic>.from(_tickets[idx]);
+    u['field_status'] = fieldStatus;
+    if (fieldStatus == 'rejected') {
+      u['rejection_reason'] = rejectionReason;
+      u['status'] = 'open';
+      u['assignee_id'] = null;
+      u['assignee_name'] = null;
+      _rejections = [
+        {
+          'id': _nextRejId++,
+          'ticket_id': id,
+          'ticket_number': u['ticket_number'],
+          'ticket_title': u['title'],
+          'employee_id': currentUser?.id ?? 3,
+          'employee_name': currentUser?.fullName ?? 'فني',
+          'reason': rejectionReason,
+          'created_at': DateTime.now().toIso8601String(),
+        },
+        ..._rejections,
+      ];
+      _notifications = [
+        {
+          'id': _nextNotifId++,
+          'title': 'تم رفض المهمة ${u['ticket_number']}',
+          'body': 'السبب: $rejectionReason',
+          'kind': 'evaluation',
+          'reference_id': id,
+          'is_read': false,
+          'created_at': DateTime.now().toIso8601String(),
+        },
+        ..._notifications,
+      ];
+    } else if (fieldStatus == 'accepted' || fieldStatus == 'started_trip' || fieldStatus == 'work_started') {
+      u['status'] = 'in_progress';
+      if (u['assignee_id'] == null && currentUser != null) {
+        u['assignee_id'] = currentUser!.id;
+        u['assignee_name'] = currentUser!.fullName;
+        u['assignee_color'] = currentUser!.avatarColor;
+      }
+    } else if (fieldStatus == 'paused_later') {
+      u['status'] = 'waiting';
+    } else if (fieldStatus == 'completed' || fieldStatus == 'departed') {
+      u['status'] = 'resolved';
+    }
+    _tickets[idx] = u;
+    return _hydrateTicket(u);
+  }
+
+  Ticket transferTicket(int id, int toEmployeeId, String reason) {
+    final idx = _tickets.indexWhere((t) => t['id'] == id);
+    final u = Map<String, dynamic>.from(_tickets[idx]);
+    final target = _employees.firstWhere((e) => e.id == toEmployeeId);
+    final history = List<Map<String, dynamic>>.from(u['transfer_history'] as List<dynamic>? ?? []);
+    history.add({
+      'from': u['assignee_name'] ?? 'غير مسندة',
+      'to': target.fullName,
+      'by': currentUser?.fullName ?? 'المشرف',
+      'reason': reason,
+      'at': DateTime.now().toIso8601String(),
+    });
+    u['transfer_history'] = history;
+    u['assignee_id'] = target.id;
+    u['assignee_name'] = target.fullName;
+    u['assignee_color'] = target.avatarColor;
+    u['field_status'] = 'assigned';
+    _tickets[idx] = u;
+    return _hydrateTicket(u);
+  }
+
+  Ticket updateAssistants(int id, List<int> assistantIds) {
+    final idx = _tickets.indexWhere((t) => t['id'] == id);
+    final u = Map<String, dynamic>.from(_tickets[idx]);
+    u['assistant_ids'] = assistantIds.where((aid) => aid != u['assignee_id']).toSet().toList();
+    _tickets[idx] = u;
+    return _hydrateTicket(u);
+  }
+
+  TaskReport addReport(int ticketId, Map<String, dynamic> p) {
+    final u = currentUser ?? _employees.first;
+    final raw = <String, dynamic>{
+      'id': _nextReportId++,
+      'ticket_id': ticketId,
+      'author_id': u.id,
+      'author_name': u.fullName,
+      'author_color': u.avatarColor,
+      'summary': (p['summary'] ?? '') as String,
+      'parts_used': (p['parts_used'] ?? '') as String,
+      'recommendations': (p['recommendations'] ?? '') as String,
+      'duration_minutes': (p['duration_minutes'] ?? 0) as int,
+      'client_status': (p['client_status'] ?? 'مكتمل') as String,
+      'created_at': DateTime.now().toIso8601String(),
+    };
+    _reports = [raw, ..._reports];
+    return TaskReport.fromJson(raw);
+  }
+
+  TicketNote addTicketNote(int ticketId, String content, bool isInternal) {
+    final u = currentUser ?? _employees.first;
+    final raw = <String, dynamic>{
+      'id': _nextNoteId++,
+      'ticket_id': ticketId,
+      'content': content,
+      'is_internal': isInternal,
+      'author_name': u.fullName,
+      'author_role': u.role,
+      'author_color': u.avatarColor,
+      'created_at': DateTime.now().toIso8601String(),
+    };
+    _notes = [..._notes, raw];
+    return TicketNote.fromJson(raw);
+  }
+
+  Map<String, dynamic> getMapOverview() {
+    final alerts = <NearbyAlert>[];
+    for (final t in _tickets) {
+      if (t['assignee_id'] != null || t['status'] == 'resolved' || t['status'] == 'closed') continue;
+      final tLat = (t['client_lat'] as num?)?.toDouble();
+      final tLng = (t['client_lng'] as num?)?.toDouble();
+      if (tLat == null || tLng == null) continue;
+      Employee? nearest;
+      double bestKm = 9999;
+      for (final e in _employees) {
+        if (e.role == 'admin' || e.currentLat == null || e.currentLng == null) continue;
+        final d = haversineKm(e.currentLat!, e.currentLng!, tLat, tLng);
+        if (d <= 3.0 && d < bestKm) {
+          bestKm = d;
+          nearest = e;
+        }
+      }
+      if (nearest != null) {
+        alerts.add(NearbyAlert(
+          ticketId: t['id'] as int,
+          ticketNumber: t['ticket_number'] as String,
+          ticketTitle: t['title'] as String,
+          technicianId: nearest.id,
+          technicianName: nearest.fullName,
+          distanceKm: bestKm,
+          priority: t['priority'] as String,
+        ));
+      }
+    }
+    return {
+      'zone': _zone,
+      'technicians': _employees.where((e) => e.currentLat != null && e.currentLng != null).toList(),
+      'tasks': _tickets.map(_hydrateTicket).toList(),
+      'nearbyAlerts': alerts,
+    };
+  }
+
+  List<TechnicianEvaluation> getEvaluations() {
+    return _employees.where((e) => e.role != 'admin').map((e) {
+      final completed = _tickets
+          .where((t) => t['assignee_id'] == e.id && (t['status'] == 'resolved' || t['status'] == 'closed'))
+          .length;
+      final active = _tickets
+          .where((t) => t['assignee_id'] == e.id && t['status'] != 'resolved' && t['status'] != 'closed')
+          .length;
+      final rejs = _rejections.where((r) => r['employee_id'] == e.id).map(TaskRejection.fromJson).toList();
+      final reps = _reports.where((r) => r['author_id'] == e.id).length;
+      final total = completed + active + rejs.length;
+      final score = total == 0 ? 85 : (((completed * 1.2 + active * 0.7 + reps * 0.5) / (total + 0.5)) * 100 - rejs.length * 10).round().clamp(0, 100);
+      return TechnicianEvaluation(
+        id: e.id,
+        fullName: e.fullName,
+        jobTitle: e.jobTitle,
+        avatarColor: e.avatarColor,
+        departmentName: e.departmentName ?? '',
+        completedCount: completed,
+        activeCount: active,
+        rejectionCount: rejs.length,
+        reportCount: reps,
+        score: score,
+        rejections: rejs,
+      );
+    }).toList();
+  }
+
+  Map<String, dynamic> getAttendance() {
+    final u = currentUser ?? _employees.first;
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    final myToday = _attendance.where((a) => a['employee_id'] == u.id && a['work_date'] == today).firstOrNull;
+    return {
+      'date': today,
+      'zone': {
+        'id': _zone.id,
+        'name': _zone.name,
+        'address': _zone.address,
+        'lat': _zone.lat,
+        'lng': _zone.lng,
+        'radius_meters': _zone.radiusMeters,
+      },
+      'myToday': myToday,
+      'summary': {
+        'presentCount': _attendance.where((a) => a['status'] == 'present').length,
+        'lateCount': _attendance.where((a) => a['status'] == 'late').length,
+        'leaveCount': _attendance.where((a) => a['status'] == 'leave').length,
+      },
+      'records': _attendance,
+    };
+  }
+
+  String checkIn({double? lat, double? lng}) {
+    final u = currentUser ?? _employees.first;
+    final pLat = lat ?? _zone.lat;
+    final pLng = lng ?? _zone.lng;
+    final dist = haversineMeters(pLat, pLng, _zone.lat, _zone.lng);
+    if (dist > _zone.radiusMeters) {
+      throw Exception('أنت خارج نطاق الشركة المحدد (${_zone.name}). المسافة الحالية: $dist م والمسموح: ${_zone.radiusMeters} م');
+    }
+    final now = DateTime.now();
+    final today = now.toIso8601String().substring(0, 10);
+    _attendance = [
+      {
+        'id': _attendance.length + 1,
+        'employee_id': u.id,
+        'employee_name': u.fullName,
+        'job_title': u.jobTitle,
+        'avatar_color': u.avatarColor,
+        'work_date': today,
+        'check_in': now.toIso8601String(),
+        'check_out': null,
+        'status': 'present',
+        'work_minutes': 0,
+        'distance_meters': dist,
+        'within_zone': true,
+        'zone_name': _zone.name,
+        'notes': '',
+      },
+      ..._attendance.where((a) => !(a['employee_id'] == u.id && a['work_date'] == today)),
+    ];
+    return 'تم تسجيل الحضور داخل نطاق الشركة بنجاح ($dist م)';
+  }
+
+  String checkOut() {
+    final u = currentUser ?? _employees.first;
+    final now = DateTime.now();
+    final today = now.toIso8601String().substring(0, 10);
+    final idx = _attendance.indexWhere((a) => a['employee_id'] == u.id && a['work_date'] == today);
+    if (idx >= 0) {
+      final copy = Map<String, dynamic>.from(_attendance[idx]);
+      copy['check_out'] = now.toIso8601String();
+      _attendance[idx] = copy;
+    }
+    return 'تم تسجيل الانصراف بنجاح';
+  }
+
+  List<InternalRequest> getInternalRequests() => _internalRequests.map(InternalRequest.fromJson).toList();
+
+  InternalRequest createInternalRequest(Map<String, dynamic> p) {
+    final fromD = _departments.where((d) => d.id == p['from_department_id']).firstOrNull;
+    final toD = _departments.where((d) => d.id == p['to_department_id']).firstOrNull;
+    final raw = <String, dynamic>{
+      'id': _nextReqId++,
+      'request_number': 'REQ-${300 + _nextReqId}',
+      'title': p['title'],
+      'description': p['description'],
+      'request_type': p['request_type'] ?? 'spare_part',
+      'priority': p['priority'] ?? 'medium',
+      'status': 'pending',
+      'from_department_id': fromD?.id,
+      'from_department_name': fromD?.name ?? '',
+      'to_department_id': toD?.id,
+      'to_department_name': toD?.name ?? '',
+      'creator_name': currentUser?.fullName ?? 'موظف',
+      'transfer_history': <Map<String, dynamic>>[],
+      'resolution_note': '',
+      'created_at': DateTime.now().toIso8601String(),
+    };
+    _internalRequests = [raw, ..._internalRequests];
+    return InternalRequest.fromJson(raw);
+  }
+
+  InternalRequest updateInternalRequestStatus(int id, String status) {
+    final idx = _internalRequests.indexWhere((r) => r['id'] == id);
+    final copy = Map<String, dynamic>.from(_internalRequests[idx]);
+    copy['status'] = status;
+    _internalRequests[idx] = copy;
+    return InternalRequest.fromJson(copy);
+  }
+
+  InternalRequest transferInternalRequest(int id, int toDeptId, String reason) {
+    final idx = _internalRequests.indexWhere((r) => r['id'] == id);
+    final copy = Map<String, dynamic>.from(_internalRequests[idx]);
+    final target = _departments.firstWhere((d) => d.id == toDeptId);
+    final hist = List<Map<String, dynamic>>.from(copy['transfer_history'] as List<dynamic>? ?? []);
+    hist.add({
+      'from': copy['to_department_name'] ?? '',
+      'to': target.name,
+      'by': currentUser?.fullName ?? 'مدير',
+      'reason': reason,
+      'at': DateTime.now().toIso8601String(),
+    });
+    copy['to_department_id'] = target.id;
+    copy['to_department_name'] = target.name;
+    copy['status'] = 'transferred';
+    copy['transfer_history'] = hist;
+    _internalRequests[idx] = copy;
+    return InternalRequest.fromJson(copy);
+  }
+
+  List<LeaveRequest> getLeaves() => _leaves.map(LeaveRequest.fromJson).toList();
+
+  LeaveRequest createLeave(Map<String, dynamic> p) {
+    final u = currentUser ?? _employees.first;
+    final raw = <String, dynamic>{
+      'id': _nextLeaveId++,
+      'employee_id': u.id,
+      'employee_name': u.fullName,
+      'department_name': u.departmentName ?? 'الدعم الفني والصيانة',
+      'leave_type': p['leave_type'],
+      'start_date': p['start_date'],
+      'end_date': p['end_date'],
+      'reason': p['reason'],
+      'status': 'pending',
+      'reviewer_name': null,
+      'review_note': '',
+    };
+    _leaves = [raw, ..._leaves];
+    return LeaveRequest.fromJson(raw);
+  }
+
+  LeaveRequest reviewLeave(int id, String status, String note) {
+    final idx = _leaves.indexWhere((l) => l['id'] == id);
+    final copy = Map<String, dynamic>.from(_leaves[idx]);
+    copy['status'] = status;
+    copy['review_note'] = note;
+    copy['reviewer_name'] = currentUser?.fullName ?? 'المدير';
+    _leaves[idx] = copy;
+    return LeaveRequest.fromJson(copy);
+  }
+
+  (int, List<AppNotification>) getNotifications() {
+    final unread = _notifications.where((n) => n['is_read'] == false).length;
+    return (unread, _notifications.map(AppNotification.fromJson).toList());
+  }
+
+  void markRead(int id) {
+    final idx = _notifications.indexWhere((n) => n['id'] == id);
+    if (idx >= 0) _notifications[idx]['is_read'] = true;
+  }
+
+  void markAllRead() {
+    for (final n in _notifications) {
+      n['is_read'] = true;
+    }
+  }
+}

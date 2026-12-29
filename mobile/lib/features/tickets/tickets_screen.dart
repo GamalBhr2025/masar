@@ -1,0 +1,402 @@
+import 'package:material_ui/material_ui.dart';
+import '../../core/models/models.dart';
+import '../../core/services/api_client.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/common_widgets.dart';
+import 'ticket_detail_screen.dart';
+
+class TicketsScreen extends StatefulWidget {
+  final MasarApiClient api;
+  final Employee currentUser;
+
+  const TicketsScreen({
+    super.key,
+    required this.api,
+    required this.currentUser,
+  });
+
+  @override
+  State<TicketsScreen> createState() => _TicketsScreenState();
+}
+
+class _TicketsScreenState extends State<TicketsScreen> {
+  List<Ticket> _tickets = [];
+  List<Employee> _employees = [];
+  String _selectedStatus = '';
+  final _searchCtrl = TextEditingController();
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final tickets = await widget.api.getTickets(
+        status: _selectedStatus,
+        search: _searchCtrl.text,
+      );
+      if (!mounted) return;
+      setState(() => _tickets = tickets);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _openCreateModal() async {
+    if (_employees.isEmpty) {
+      try {
+        _employees = await widget.api.getEmployees();
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    final created = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _CreateTicketSheet(api: widget.api, employees: _employees),
+    );
+    if (created == true) {
+      _load();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filters = [
+      ('', 'الكل'),
+      ('open', 'مفتوحة'),
+      ('in_progress', 'قيد المعالجة'),
+      ('waiting', 'بانتظار رد'),
+      ('resolved', 'تم الحل'),
+    ];
+
+    return Scaffold(
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: TextField(
+              controller: _searchCtrl,
+              onSubmitted: (_) => _load(),
+              decoration: InputDecoration(
+                hintText: 'ابحث برقم التذكرة أو العنوان أو مقدم الطلب...',
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: IconButton(
+                  onPressed: () {
+                    _searchCtrl.clear();
+                    _load();
+                  },
+                  icon: const Icon(Icons.clear_rounded),
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            height: 44,
+            child: ListView.separated(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              scrollDirection: Axis.horizontal,
+              itemCount: filters.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (_, idx) {
+                final (value, label) = filters[idx];
+                return ChoiceChip(
+                  label: Text(label),
+                  selected: _selectedStatus == value,
+                  onSelected: (_) {
+                    setState(() => _selectedStatus = value);
+                    _load();
+                  },
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: _loading && _tickets.isEmpty
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null && _tickets.isEmpty
+                    ? ErrorBanner(message: _error!, onRetry: _load)
+                    : _tickets.isEmpty
+                        ? const EmptyState(
+                            icon: Icons.confirmation_number_outlined,
+                            message: 'لا توجد تذاكر مطابقة للتصفية الحالية',
+                          )
+                        : RefreshIndicator(
+                            onRefresh: _load,
+                            child: ListView.separated(
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 90),
+                              itemCount: _tickets.length,
+                              separatorBuilder: (_, _) => const SizedBox(height: 10),
+                              itemBuilder: (_, idx) {
+                                final t = _tickets[idx];
+                                return _TicketCard(
+                                  ticket: t,
+                                  onTap: () async {
+                                    await Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => TicketDetailScreen(
+                                          api: widget.api,
+                                          ticketId: t.id,
+                                          currentUser: widget.currentUser,
+                                        ),
+                                      ),
+                                    );
+                                    _load();
+                                  },
+                                );
+                              },
+                            ),
+                          ),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _openCreateModal,
+        backgroundColor: AppColors.primary,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add_rounded),
+        label: const Text('تذكرة جديدة'),
+      ),
+    );
+  }
+}
+
+class _TicketCard extends StatelessWidget {
+  final Ticket ticket;
+  final VoidCallback onTap;
+
+  const _TicketCard({required this.ticket, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final pColor = MasarLabels.priorityColor(ticket.priority);
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Row(
+          children: [
+            Container(width: 5, height: 112, color: pColor),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '${ticket.ticketNumber} • ${ticket.category}',
+                          style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+                        ),
+                        StatusBadge(
+                          label: MasarLabels.slaState(ticket.slaState),
+                          color: MasarLabels.slaColor(ticket.slaState),
+                          backgroundColor: MasarLabels.slaColor(ticket.slaState).withValues(alpha: 0.12),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      ticket.title,
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        StatusBadge(
+                          label: MasarLabels.priority(ticket.priority),
+                          color: pColor,
+                          backgroundColor: MasarLabels.priorityBg(ticket.priority),
+                        ),
+                        const SizedBox(width: 6),
+                        StatusBadge(
+                          label: MasarLabels.fieldStatus(ticket.fieldStatus),
+                          color: MasarLabels.fieldStatusColor(ticket.fieldStatus),
+                          backgroundColor: MasarLabels.fieldStatusBg(ticket.fieldStatus),
+                        ),
+                        const Spacer(),
+                        if (ticket.assigneeName != null) ...[
+                          EmployeeAvatar(
+                            name: ticket.assigneeName!,
+                            hexColor: ticket.assigneeColor,
+                            radius: 12,
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Text(
+                          ticket.assigneeName ?? 'غير مسندة',
+                          style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CreateTicketSheet extends StatefulWidget {
+  final MasarApiClient api;
+  final List<Employee> employees;
+
+  const _CreateTicketSheet({required this.api, required this.employees});
+
+  @override
+  State<_CreateTicketSheet> createState() => _CreateTicketSheetState();
+}
+
+class _CreateTicketSheetState extends State<_CreateTicketSheet> {
+  final _formKey = GlobalKey<FormState>();
+  final _titleCtrl = TextEditingController();
+  final _descCtrl = TextEditingController();
+  final _requesterCtrl = TextEditingController();
+  final _contactCtrl = TextEditingController();
+  String _category = 'دعم تقني';
+  String _priority = 'medium';
+  int? _assigneeId;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    _descCtrl.dispose();
+    _requesterCtrl.dispose();
+    _contactCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() => _saving = true);
+    try {
+      await widget.api.createTicket({
+        'title': _titleCtrl.text.trim(),
+        'description': _descCtrl.text.trim(),
+        'requester_name': _requesterCtrl.text.trim(),
+        'requester_contact': _contactCtrl.text.trim(),
+        'category': _category,
+        'priority': _priority,
+        'assignee_id': _assigneeId,
+      });
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+        left: 16,
+        right: 16,
+        top: 16,
+      ),
+      child: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('إنشاء تذكرة دعم فني جديدة', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: _titleCtrl,
+                decoration: const InputDecoration(labelText: 'عنوان المشكلة'),
+                validator: (v) => (v == null || v.trim().isEmpty) ? 'أدخل عنوان التذكرة' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _descCtrl,
+                maxLines: 3,
+                decoration: const InputDecoration(labelText: 'وصف المشكلة والتفاصيل'),
+                validator: (v) => (v == null || v.trim().isEmpty) ? 'أدخل وصفاً واضحاً للمشكلة' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _requesterCtrl,
+                decoration: const InputDecoration(labelText: 'اسم مقدّم الطلب / القسم'),
+                validator: (v) => (v == null || v.trim().isEmpty) ? 'أدخل اسم مقدّم الطلب' : null,
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _priority,
+                      decoration: const InputDecoration(labelText: 'الأولوية'),
+                      items: ['low', 'medium', 'high', 'critical']
+                          .map((p) => DropdownMenuItem(value: p, child: Text(MasarLabels.priority(p))))
+                          .toList(),
+                      onChanged: (v) => setState(() => _priority = v ?? 'medium'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _category,
+                      decoration: const InputDecoration(labelText: 'التصنيف'),
+                      items: ['دعم تقني', 'شبكات وخوادم', 'أنظمة وتطبيقات', 'أجهزة ومعدات', 'صلاحيات وحسابات']
+                          .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                          .toList(),
+                      onChanged: (v) => setState(() => _category = v ?? 'دعم تقني'),
+                    ),
+                  ),
+                ],
+              ),
+              if (widget.employees.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                DropdownButtonFormField<int?>(
+                  initialValue: _assigneeId,
+                  decoration: const InputDecoration(labelText: 'إسناد إلى (اختياري)'),
+                  items: [
+                    const DropdownMenuItem<int?>(value: null, child: Text('تركها غير مسندة')),
+                    ...widget.employees.map((e) => DropdownMenuItem<int?>(value: e.id, child: Text(e.fullName))),
+                  ],
+                  onChanged: (v) => setState(() => _assigneeId = v),
+                ),
+              ],
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: _saving ? null : _submit,
+                child: _saving ? const CircularProgressIndicator(color: Colors.white) : const Text('حفظ وإرسال التذكرة'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

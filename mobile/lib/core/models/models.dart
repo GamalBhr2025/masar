@@ -1,0 +1,807 @@
+import 'dart:math' as math;
+
+int haversineMeters(double lat1, double lng1, double lat2, double lng2) {
+  const r = 6371000.0;
+  final dLat = (lat2 - lat1) * math.pi / 180;
+  final dLng = (lng2 - lng1) * math.pi / 180;
+  final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+      math.cos(lat1 * math.pi / 180) *
+          math.cos(lat2 * math.pi / 180) *
+          math.sin(dLng / 2) *
+          math.sin(dLng / 2);
+  final c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+  return (r * c).round();
+}
+
+double haversineKm(double lat1, double lng1, double lat2, double lng2) {
+  return double.parse((haversineMeters(lat1, lng1, lat2, lng2) / 1000).toStringAsFixed(2));
+}
+
+class GeofenceZone {
+  final int id;
+  final String name;
+  final String address;
+  final double lat;
+  final double lng;
+  final int radiusMeters;
+
+  const GeofenceZone({
+    required this.id,
+    required this.name,
+    required this.address,
+    required this.lat,
+    required this.lng,
+    required this.radiusMeters,
+  });
+
+  factory GeofenceZone.fromJson(Map<String, dynamic> j) => GeofenceZone(
+        id: (j['id'] ?? 1) as int,
+        name: (j['name'] ?? 'المقر الرئيسي للشركة') as String,
+        address: (j['address'] ?? '') as String,
+        lat: (j['lat'] as num).toDouble(),
+        lng: (j['lng'] as num).toDouble(),
+        radiusMeters: (j['radius_meters'] ?? 200) as int,
+      );
+}
+
+class PermissionDefinition {
+  final String key;
+  final String label;
+  final String group;
+
+  const PermissionDefinition({
+    required this.key,
+    required this.label,
+    required this.group,
+  });
+
+  factory PermissionDefinition.fromJson(Map<String, dynamic> j) => PermissionDefinition(
+        key: j['key'] as String,
+        label: j['label'] as String,
+        group: (j['group'] ?? 'عام') as String,
+      );
+}
+
+class Department {
+  final int id;
+  final String name;
+  final String description;
+  final int? managerId;
+  final String? managerName;
+  final int employeeCount;
+  final int openTickets;
+  final int incomingRequests;
+
+  const Department({
+    required this.id,
+    required this.name,
+    required this.description,
+    this.managerId,
+    this.managerName,
+    this.employeeCount = 0,
+    this.openTickets = 0,
+    this.incomingRequests = 0,
+  });
+
+  factory Department.fromJson(Map<String, dynamic> j) => Department(
+        id: j['id'] as int,
+        name: (j['name'] ?? '') as String,
+        description: (j['description'] ?? '') as String,
+        managerId: j['manager_id'] as int?,
+        managerName: j['manager_name'] as String?,
+        employeeCount: (j['employee_count'] ?? 0) as int,
+        openTickets: (j['open_tickets'] ?? 0) as int,
+        incomingRequests: (j['incoming_requests'] ?? 0) as int,
+      );
+}
+
+class Shift {
+  final int id;
+  final String name;
+  final String startTime;
+  final String endTime;
+
+  const Shift({
+    required this.id,
+    required this.name,
+    required this.startTime,
+    required this.endTime,
+  });
+
+  factory Shift.fromJson(Map<String, dynamic> j) => Shift(
+        id: j['id'] as int,
+        name: (j['name'] ?? '') as String,
+        startTime: (j['start_time'] ?? '') as String,
+        endTime: (j['end_time'] ?? '') as String,
+      );
+}
+
+class Employee {
+  final int id;
+  final String employeeCode;
+  final String fullName;
+  final String email;
+  final String phone;
+  final String role;
+  final String jobTitle;
+  final int? departmentId;
+  final String? departmentName;
+  final int? shiftId;
+  final String? shiftName;
+  final String? shiftStartTime;
+  final String? shiftEndTime;
+  final String status;
+  final String avatarColor;
+  final int activeTickets;
+  final double? currentLat;
+  final double? currentLng;
+  final Map<String, bool> permissions;
+
+  const Employee({
+    required this.id,
+    required this.employeeCode,
+    required this.fullName,
+    required this.email,
+    required this.phone,
+    required this.role,
+    required this.jobTitle,
+    this.departmentId,
+    this.departmentName,
+    this.shiftId,
+    this.shiftName,
+    this.shiftStartTime,
+    this.shiftEndTime,
+    required this.status,
+    required this.avatarColor,
+    this.activeTickets = 0,
+    this.currentLat,
+    this.currentLng,
+    this.permissions = const {},
+  });
+
+  bool get isManager => role == 'admin' || role == 'supervisor';
+
+  bool can(String permKey) {
+    if (role == 'admin') return true;
+    return permissions[permKey] ?? false;
+  }
+
+  Employee copyWith({Map<String, bool>? permissions, double? currentLat, double? currentLng}) => Employee(
+        id: id,
+        employeeCode: employeeCode,
+        fullName: fullName,
+        email: email,
+        phone: phone,
+        role: role,
+        jobTitle: jobTitle,
+        departmentId: departmentId,
+        departmentName: departmentName,
+        shiftId: shiftId,
+        shiftName: shiftName,
+        shiftStartTime: shiftStartTime,
+        shiftEndTime: shiftEndTime,
+        status: status,
+        avatarColor: avatarColor,
+        activeTickets: activeTickets,
+        currentLat: currentLat ?? this.currentLat,
+        currentLng: currentLng ?? this.currentLng,
+        permissions: permissions ?? this.permissions,
+      );
+
+  factory Employee.fromJson(Map<String, dynamic> j) {
+    final rawPerms = j['permissions'] as Map<String, dynamic>?;
+    final perms = <String, bool>{};
+    rawPerms?.forEach((k, v) {
+      if (v is bool) perms[k] = v;
+    });
+    return Employee(
+      id: j['id'] as int,
+      employeeCode: (j['employee_code'] ?? '') as String,
+      fullName: (j['full_name'] ?? '') as String,
+      email: (j['email'] ?? '') as String,
+      phone: (j['phone'] ?? '') as String,
+      role: (j['role'] ?? 'agent') as String,
+      jobTitle: (j['job_title'] ?? '') as String,
+      departmentId: j['department_id'] as int?,
+      departmentName: j['department_name'] as String?,
+      shiftId: j['shift_id'] as int?,
+      shiftName: j['shift_name'] as String?,
+      shiftStartTime: j['shift_start_time'] as String?,
+      shiftEndTime: j['shift_end_time'] as String?,
+      status: (j['status'] ?? 'active') as String,
+      avatarColor: (j['avatar_color'] ?? '#0F766E') as String,
+      activeTickets: (j['active_tickets'] ?? 0) as int,
+      currentLat: (j['current_lat'] as num?)?.toDouble(),
+      currentLng: (j['current_lng'] as num?)?.toDouble(),
+      permissions: perms,
+    );
+  }
+}
+
+class AssistantChipData {
+  final int id;
+  final String fullName;
+  final String avatarColor;
+
+  const AssistantChipData({required this.id, required this.fullName, required this.avatarColor});
+
+  factory AssistantChipData.fromJson(Map<String, dynamic> j) => AssistantChipData(
+        id: j['id'] as int,
+        fullName: (j['full_name'] ?? '') as String,
+        avatarColor: (j['avatar_color'] ?? '#0F766E') as String,
+      );
+}
+
+class TransferEntry {
+  final String from;
+  final String to;
+  final String by;
+  final String reason;
+  final String at;
+
+  const TransferEntry({
+    required this.from,
+    required this.to,
+    required this.by,
+    required this.reason,
+    required this.at,
+  });
+
+  factory TransferEntry.fromJson(Map<String, dynamic> j) => TransferEntry(
+        from: (j['from'] ?? '') as String,
+        to: (j['to'] ?? '') as String,
+        by: (j['by'] ?? '') as String,
+        reason: (j['reason'] ?? '') as String,
+        at: (j['at'] ?? '') as String,
+      );
+}
+
+class TaskReport {
+  final int id;
+  final int ticketId;
+  final String authorName;
+  final String authorColor;
+  final String summary;
+  final String partsUsed;
+  final String recommendations;
+  final int durationMinutes;
+  final String clientStatus;
+  final String createdAt;
+
+  const TaskReport({
+    required this.id,
+    required this.ticketId,
+    required this.authorName,
+    required this.authorColor,
+    required this.summary,
+    required this.partsUsed,
+    required this.recommendations,
+    required this.durationMinutes,
+    required this.clientStatus,
+    required this.createdAt,
+  });
+
+  factory TaskReport.fromJson(Map<String, dynamic> j) => TaskReport(
+        id: j['id'] as int,
+        ticketId: j['ticket_id'] as int,
+        authorName: (j['author_name'] ?? 'فني') as String,
+        authorColor: (j['author_color'] ?? '#0F766E') as String,
+        summary: (j['summary'] ?? '') as String,
+        partsUsed: (j['parts_used'] ?? '') as String,
+        recommendations: (j['recommendations'] ?? '') as String,
+        durationMinutes: (j['duration_minutes'] ?? 0) as int,
+        clientStatus: (j['client_status'] ?? 'مكتمل') as String,
+        createdAt: (j['created_at'] ?? '') as String,
+      );
+}
+
+class TaskRejection {
+  final int id;
+  final String employeeName;
+  final String reason;
+  final String createdAt;
+  final String ticketNumber;
+  final String ticketTitle;
+
+  const TaskRejection({
+    required this.id,
+    required this.employeeName,
+    required this.reason,
+    required this.createdAt,
+    this.ticketNumber = '',
+    this.ticketTitle = '',
+  });
+
+  factory TaskRejection.fromJson(Map<String, dynamic> j) => TaskRejection(
+        id: (j['id'] ?? 0) as int,
+        employeeName: (j['employee_name'] ?? '') as String,
+        reason: (j['reason'] ?? '') as String,
+        createdAt: (j['created_at'] ?? '') as String,
+        ticketNumber: (j['ticket_number'] ?? '') as String,
+        ticketTitle: (j['ticket_title'] ?? '') as String,
+      );
+}
+
+class Ticket {
+  final int id;
+  final String ticketNumber;
+  final String title;
+  final String description;
+  final String category;
+  final String priority;
+  final String status;
+  final String fieldStatus;
+  final String requesterName;
+  final String requesterContact;
+  final String clientAddress;
+  final double? clientLat;
+  final double? clientLng;
+  final int? departmentId;
+  final String? departmentName;
+  final int? supervisorId;
+  final String? supervisorName;
+  final int? assigneeId;
+  final String? assigneeName;
+  final String? assigneeColor;
+  final List<int> assistantIds;
+  final List<AssistantChipData> assistants;
+  final String rejectionReason;
+  final List<TransferEntry> transferHistory;
+  final String slaState;
+  final String slaResponseDueAt;
+  final String slaResolveDueAt;
+  final int resolveMinutesRemaining;
+  final int notesCount;
+  final int reportsCount;
+  final String createdAt;
+
+  const Ticket({
+    required this.id,
+    required this.ticketNumber,
+    required this.title,
+    required this.description,
+    required this.category,
+    required this.priority,
+    required this.status,
+    this.fieldStatus = 'assigned',
+    required this.requesterName,
+    required this.requesterContact,
+    this.clientAddress = '',
+    this.clientLat,
+    this.clientLng,
+    this.departmentId,
+    this.departmentName,
+    this.supervisorId,
+    this.supervisorName,
+    this.assigneeId,
+    this.assigneeName,
+    this.assigneeColor,
+    this.assistantIds = const [],
+    this.assistants = const [],
+    this.rejectionReason = '',
+    this.transferHistory = const [],
+    required this.slaState,
+    required this.slaResponseDueAt,
+    required this.slaResolveDueAt,
+    required this.resolveMinutesRemaining,
+    this.notesCount = 0,
+    this.reportsCount = 0,
+    required this.createdAt,
+  });
+
+  factory Ticket.fromJson(Map<String, dynamic> j) => Ticket(
+        id: j['id'] as int,
+        ticketNumber: (j['ticket_number'] ?? '') as String,
+        title: (j['title'] ?? '') as String,
+        description: (j['description'] ?? '') as String,
+        category: (j['category'] ?? 'دعم تقني') as String,
+        priority: (j['priority'] ?? 'medium') as String,
+        status: (j['status'] ?? 'open') as String,
+        fieldStatus: (j['field_status'] ?? 'assigned') as String,
+        requesterName: (j['requester_name'] ?? '') as String,
+        requesterContact: (j['requester_contact'] ?? '') as String,
+        clientAddress: (j['client_address'] ?? '') as String,
+        clientLat: (j['client_lat'] as num?)?.toDouble(),
+        clientLng: (j['client_lng'] as num?)?.toDouble(),
+        departmentId: j['department_id'] as int?,
+        departmentName: j['department_name'] as String?,
+        supervisorId: j['supervisor_id'] as int?,
+        supervisorName: j['supervisor_name'] as String?,
+        assigneeId: j['assignee_id'] as int?,
+        assigneeName: j['assignee_name'] as String?,
+        assigneeColor: j['assignee_color'] as String?,
+        assistantIds: (j['assistant_ids'] as List<dynamic>? ?? []).map((e) => e as int).toList(),
+        assistants: (j['assistants'] as List<dynamic>? ?? [])
+            .map((e) => AssistantChipData.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        rejectionReason: (j['rejection_reason'] ?? '') as String,
+        transferHistory: (j['transfer_history'] as List<dynamic>? ?? [])
+            .map((e) => TransferEntry.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        slaState: (j['sla_state'] ?? 'on_track') as String,
+        slaResponseDueAt: (j['sla_response_due_at'] ?? '') as String,
+        slaResolveDueAt: (j['sla_resolve_due_at'] ?? '') as String,
+        resolveMinutesRemaining: (j['resolve_minutes_remaining'] ?? 0) as int,
+        notesCount: (j['notes_count'] ?? 0) as int,
+        reportsCount: (j['reports_count'] ?? 0) as int,
+        createdAt: (j['created_at'] ?? '') as String,
+      );
+}
+
+class TicketNote {
+  final int id;
+  final int ticketId;
+  final String content;
+  final bool isInternal;
+  final String authorName;
+  final String authorRole;
+  final String authorColor;
+  final String createdAt;
+
+  const TicketNote({
+    required this.id,
+    required this.ticketId,
+    required this.content,
+    required this.isInternal,
+    required this.authorName,
+    required this.authorRole,
+    required this.authorColor,
+    required this.createdAt,
+  });
+
+  factory TicketNote.fromJson(Map<String, dynamic> j) => TicketNote(
+        id: j['id'] as int,
+        ticketId: j['ticket_id'] as int,
+        content: (j['content'] ?? '') as String,
+        isInternal: (j['is_internal'] ?? true) as bool,
+        authorName: (j['author_name'] ?? 'موظف') as String,
+        authorRole: (j['author_role'] ?? 'agent') as String,
+        authorColor: (j['author_color'] ?? '#0F766E') as String,
+        createdAt: (j['created_at'] ?? '') as String,
+      );
+}
+
+class AttendanceRecord {
+  final int id;
+  final int employeeId;
+  final String employeeName;
+  final String jobTitle;
+  final String avatarColor;
+  final String workDate;
+  final String? checkIn;
+  final String? checkOut;
+  final String status;
+  final int workMinutes;
+  final int? distanceMeters;
+  final bool withinZone;
+  final String zoneName;
+  final String notes;
+
+  const AttendanceRecord({
+    required this.id,
+    required this.employeeId,
+    required this.employeeName,
+    required this.jobTitle,
+    required this.avatarColor,
+    required this.workDate,
+    this.checkIn,
+    this.checkOut,
+    required this.status,
+    required this.workMinutes,
+    this.distanceMeters,
+    this.withinZone = true,
+    this.zoneName = '',
+    required this.notes,
+  });
+
+  factory AttendanceRecord.fromJson(Map<String, dynamic> j) => AttendanceRecord(
+        id: j['id'] as int,
+        employeeId: j['employee_id'] as int,
+        employeeName: (j['employee_name'] ?? '') as String,
+        jobTitle: (j['job_title'] ?? '') as String,
+        avatarColor: (j['avatar_color'] ?? '#0F766E') as String,
+        workDate: (j['work_date'] ?? '') as String,
+        checkIn: j['check_in'] as String?,
+        checkOut: j['check_out'] as String?,
+        status: (j['status'] ?? 'present') as String,
+        workMinutes: (j['work_minutes'] ?? 0) as int,
+        distanceMeters: j['distance_meters'] as int?,
+        withinZone: j['within_zone'] == 1 || j['within_zone'] == true,
+        zoneName: (j['zone_name'] ?? '') as String,
+        notes: (j['notes'] ?? '') as String,
+      );
+}
+
+class LeaveRequest {
+  final int id;
+  final int employeeId;
+  final String employeeName;
+  final String departmentName;
+  final String leaveType;
+  final String startDate;
+  final String endDate;
+  final String reason;
+  final String status;
+  final String? reviewerName;
+  final String reviewNote;
+
+  const LeaveRequest({
+    required this.id,
+    required this.employeeId,
+    required this.employeeName,
+    required this.departmentName,
+    required this.leaveType,
+    required this.startDate,
+    required this.endDate,
+    required this.reason,
+    required this.status,
+    this.reviewerName,
+    required this.reviewNote,
+  });
+
+  factory LeaveRequest.fromJson(Map<String, dynamic> j) => LeaveRequest(
+        id: j['id'] as int,
+        employeeId: j['employee_id'] as int,
+        employeeName: (j['employee_name'] ?? '') as String,
+        departmentName: (j['department_name'] ?? '') as String,
+        leaveType: (j['leave_type'] ?? 'annual') as String,
+        startDate: (j['start_date'] ?? '') as String,
+        endDate: (j['end_date'] ?? '') as String,
+        reason: (j['reason'] ?? '') as String,
+        status: (j['status'] ?? 'pending') as String,
+        reviewerName: j['reviewer_name'] as String?,
+        reviewNote: (j['review_note'] ?? '') as String,
+      );
+}
+
+class InternalRequest {
+  final int id;
+  final String requestNumber;
+  final String title;
+  final String description;
+  final String requestType;
+  final String priority;
+  final String status;
+  final int? fromDepartmentId;
+  final String fromDepartmentName;
+  final int? toDepartmentId;
+  final String toDepartmentName;
+  final String creatorName;
+  final List<TransferEntry> transferHistory;
+  final String resolutionNote;
+  final String createdAt;
+
+  const InternalRequest({
+    required this.id,
+    required this.requestNumber,
+    required this.title,
+    required this.description,
+    required this.requestType,
+    required this.priority,
+    required this.status,
+    this.fromDepartmentId,
+    required this.fromDepartmentName,
+    this.toDepartmentId,
+    required this.toDepartmentName,
+    required this.creatorName,
+    this.transferHistory = const [],
+    this.resolutionNote = '',
+    required this.createdAt,
+  });
+
+  factory InternalRequest.fromJson(Map<String, dynamic> j) => InternalRequest(
+        id: j['id'] as int,
+        requestNumber: (j['request_number'] ?? '') as String,
+        title: (j['title'] ?? '') as String,
+        description: (j['description'] ?? '') as String,
+        requestType: (j['request_type'] ?? 'spare_part') as String,
+        priority: (j['priority'] ?? 'medium') as String,
+        status: (j['status'] ?? 'pending') as String,
+        fromDepartmentId: j['from_department_id'] as int?,
+        fromDepartmentName: (j['from_department_name'] ?? '') as String,
+        toDepartmentId: j['to_department_id'] as int?,
+        toDepartmentName: (j['to_department_name'] ?? '') as String,
+        creatorName: (j['creator_name'] ?? '') as String,
+        transferHistory: (j['transfer_history'] as List<dynamic>? ?? [])
+            .map((e) => TransferEntry.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        resolutionNote: (j['resolution_note'] ?? '') as String,
+        createdAt: (j['created_at'] ?? '') as String,
+      );
+}
+
+class NearbyAlert {
+  final int ticketId;
+  final String ticketNumber;
+  final String ticketTitle;
+  final int technicianId;
+  final String technicianName;
+  final double distanceKm;
+  final String priority;
+
+  const NearbyAlert({
+    required this.ticketId,
+    required this.ticketNumber,
+    required this.ticketTitle,
+    required this.technicianId,
+    required this.technicianName,
+    required this.distanceKm,
+    required this.priority,
+  });
+
+  factory NearbyAlert.fromJson(Map<String, dynamic> j) => NearbyAlert(
+        ticketId: j['ticket_id'] as int,
+        ticketNumber: (j['ticket_number'] ?? '') as String,
+        ticketTitle: (j['ticket_title'] ?? '') as String,
+        technicianId: j['technician_id'] as int,
+        technicianName: (j['technician_name'] ?? '') as String,
+        distanceKm: (j['distance_km'] as num).toDouble(),
+        priority: (j['priority'] ?? 'medium') as String,
+      );
+}
+
+class TechnicianEvaluation {
+  final int id;
+  final String fullName;
+  final String jobTitle;
+  final String avatarColor;
+  final String departmentName;
+  final int completedCount;
+  final int activeCount;
+  final int rejectionCount;
+  final int reportCount;
+  final int score;
+  final List<TaskRejection> rejections;
+
+  const TechnicianEvaluation({
+    required this.id,
+    required this.fullName,
+    required this.jobTitle,
+    required this.avatarColor,
+    required this.departmentName,
+    required this.completedCount,
+    required this.activeCount,
+    required this.rejectionCount,
+    required this.reportCount,
+    required this.score,
+    required this.rejections,
+  });
+
+  factory TechnicianEvaluation.fromJson(Map<String, dynamic> j) => TechnicianEvaluation(
+        id: j['id'] as int,
+        fullName: (j['full_name'] ?? '') as String,
+        jobTitle: (j['job_title'] ?? '') as String,
+        avatarColor: (j['avatar_color'] ?? '#0F766E') as String,
+        departmentName: (j['department_name'] ?? '') as String,
+        completedCount: (j['completed_count'] ?? 0) as int,
+        activeCount: (j['active_count'] ?? 0) as int,
+        rejectionCount: (j['rejection_count'] ?? 0) as int,
+        reportCount: (j['report_count'] ?? 0) as int,
+        score: (j['score'] ?? 0) as int,
+        rejections: (j['rejections'] as List<dynamic>? ?? [])
+            .map((e) => TaskRejection.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+}
+
+class AppNotification {
+  final int id;
+  final String title;
+  final String body;
+  final String kind;
+  final int? referenceId;
+  final bool isRead;
+  final String createdAt;
+
+  const AppNotification({
+    required this.id,
+    required this.title,
+    required this.body,
+    required this.kind,
+    this.referenceId,
+    required this.isRead,
+    required this.createdAt,
+  });
+
+  factory AppNotification.fromJson(Map<String, dynamic> j) => AppNotification(
+        id: j['id'] as int,
+        title: (j['title'] ?? '') as String,
+        body: (j['body'] ?? '') as String,
+        kind: (j['kind'] ?? 'info') as String,
+        referenceId: j['reference_id'] as int?,
+        isRead: (j['is_read'] ?? false) as bool,
+        createdAt: (j['created_at'] ?? '') as String,
+      );
+}
+
+class TeamWorkloadItem {
+  final int id;
+  final String fullName;
+  final String jobTitle;
+  final String avatarColor;
+  final int activeTickets;
+  final int resolvedTickets;
+
+  const TeamWorkloadItem({
+    required this.id,
+    required this.fullName,
+    required this.jobTitle,
+    required this.avatarColor,
+    required this.activeTickets,
+    required this.resolvedTickets,
+  });
+
+  factory TeamWorkloadItem.fromJson(Map<String, dynamic> j) => TeamWorkloadItem(
+        id: j['id'] as int,
+        fullName: (j['full_name'] ?? '') as String,
+        jobTitle: (j['job_title'] ?? '') as String,
+        avatarColor: (j['avatar_color'] ?? '#0F766E') as String,
+        activeTickets: (j['active_tickets'] ?? 0) as int,
+        resolvedTickets: (j['resolved_tickets'] ?? 0) as int,
+      );
+}
+
+class DashboardData {
+  final int totalEmployees;
+  final int presentToday;
+  final int lateToday;
+  final int pendingLeaves;
+  final int totalTickets;
+  final int openCount;
+  final int inProgressCount;
+  final int waitingCount;
+  final int resolvedCount;
+  final int criticalOpen;
+  final int unassignedCount;
+  final int slaComplianceRate;
+  final int avgResponseMinutes;
+  final int avgResolveMinutes;
+  final int unreadNotifications;
+  final List<TeamWorkloadItem> teamWorkload;
+  final List<Map<String, dynamic>> urgentTickets;
+
+  const DashboardData({
+    required this.totalEmployees,
+    required this.presentToday,
+    required this.lateToday,
+    required this.pendingLeaves,
+    required this.totalTickets,
+    required this.openCount,
+    required this.inProgressCount,
+    required this.waitingCount,
+    required this.resolvedCount,
+    required this.criticalOpen,
+    required this.unassignedCount,
+    required this.slaComplianceRate,
+    required this.avgResponseMinutes,
+    required this.avgResolveMinutes,
+    required this.unreadNotifications,
+    required this.teamWorkload,
+    required this.urgentTickets,
+  });
+
+  factory DashboardData.fromJson(Map<String, dynamic> j) {
+    final k = (j['kpis'] ?? {}) as Map<String, dynamic>;
+    final wl = (j['teamWorkload'] ?? []) as List<dynamic>;
+    final ut = (j['urgentTickets'] ?? []) as List<dynamic>;
+    return DashboardData(
+      totalEmployees: (k['totalEmployees'] ?? 0) as int,
+      presentToday: (k['presentToday'] ?? 0) as int,
+      lateToday: (k['lateToday'] ?? 0) as int,
+      pendingLeaves: (k['pendingLeaves'] ?? 0) as int,
+      totalTickets: (k['totalTickets'] ?? 0) as int,
+      openCount: (k['openCount'] ?? 0) as int,
+      inProgressCount: (k['inProgressCount'] ?? 0) as int,
+      waitingCount: (k['waitingCount'] ?? 0) as int,
+      resolvedCount: (k['resolvedCount'] ?? 0) as int,
+      criticalOpen: (k['criticalOpen'] ?? 0) as int,
+      unassignedCount: (k['unassignedCount'] ?? 0) as int,
+      slaComplianceRate: (k['slaComplianceRate'] ?? 100) as int,
+      avgResponseMinutes: (k['avgResponseMinutes'] ?? 0) as int,
+      avgResolveMinutes: (k['avgResolveMinutes'] ?? 0) as int,
+      unreadNotifications: (k['unreadNotifications'] ?? 0) as int,
+      teamWorkload: wl.map((e) => TeamWorkloadItem.fromJson(e as Map<String, dynamic>)).toList(),
+      urgentTickets: ut.map((e) => e as Map<String, dynamic>).toList(),
+    );
+  }
+}

@@ -1,0 +1,344 @@
+import { createNotification } from '../db/database.js';
+import { requireAuth, requirePermission } from '../middleware/auth.js';
+import { haversineMeters, isValidCoord } from '../utils/geo.js';
+import { HttpError, nowIso, readJsonBody, requireFields, sendJson, todayIsoDate } from '../utils/http.js';
+
+export function registerAttendanceRoutes(router) {
+  router.get('/api/geofence', requireAuth, (ctx) => {
+    const zone = ctx.db
+      .prepare('SELECT * FROM geofence_zones WHERE is_active = 1 ORDER BY id ASC LIMIT 1')
+      .get();
+    sendJson(ctx.res, 200, { zone: zone || null });
+  });
+
+  router.put('/api/geofence', requireAuth, requirePermission('manage_geofence'), async (ctx) => {
+    const body = await readJsonBody(ctx.req);
+    requireFields(body, ['name', 'lat', 'lng', 'radius_meters']);
+    const lat = Number(body.lat);
+    const lng = Number(body.lng);
+    const radius = Math.max(20, Math.min(10000, Math.round(Number(body.radius_meters))));
+    if (!isValidCoord(lat, lng)) {
+      throw new HttpError(400, 'إحداثيات نطاق الشركة غير صالحة');
+    }
+
+    const existing = ctx.db.prepare('SELECT id FROM geofence_zones ORDER BY id ASC LIMIT 1').get();
+    const now = nowIso();
+    if (existing) {
+      ctx.db
+        .prepare(`
+          UPDATE geofence_zones
+          SET name = ?, address = ?, lat = ?, lng = ?, radius_meters = ?, is_active = 1, updated_at = ?
+          WHERE id = ?
+        `)
+        .run(String(body.name).trim(), String(body.address || '').trim(), lat, lng, radius, now, existing.id);
+    } else {
+      ctx.db
+        .prepare(`
+          INSERT INTO geofence_zones (name, address, lat, lng, radius_meters, is_active, updated_at)
+          VALUES (?, ?, ?, ?, ?, 1, ?)
+        `)
+        .run(String(body.name).trim(), String(body.address || '').trim(), lat, lng, radius, now);
+    }
+
+    const zone = ctx.db.prepare('SELECT * FROM geofence_zones ORDER BY id ASC LIMIT 1').get();
+    sendJson(ctx.res, 200, { zone, message: 'تم حفظ نطاق الحضور للشركة بنجاح' });
+  });
+
+  router.get('/api/attendance', requireAuth, (ctx) => {
+    const workDate = ctx.query.date || todayIsoDate();
+    const myOnly = ctx.query.mine === 'true';
+
+    const params = [workDate];
+    let filterSql = 'WHERE a.work_date = ?';
+    if (myOnly || ctx.user.role === 'agent') {
+      filterSql += ' AND a.employee_id = ?';
+      params.push(ctx.user.id);
+    }
+
+    const records = ctx.db
+      .prepare(`
+        SELECT a.*, e.full_name AS employee_name, e.job_title, e.avatar_color,
+               d.name AS department_name, s.name AS shift_name,
+               s.start_time AS shift_start_time, s.end_time AS shift_end_time
+        FROM attendance a
+        JOIN employees e ON e.id = a.employee_id
+        LEFT JOIN departments d ON d.id = e.department_id
+        LEFT JOIN shifts s ON s.id = e.shift_id
+        ${filterSql}
+        ORDER BY a.check_in DESC
+      `)
+      .all(...params);
+
+    const todayMine = ctx.db
+      .prepare('SELECT * FROM attendance WHERE employee_id = ? AND work_date = ?')
+      .get(ctx.user.id, todayIsoDate());
+
+    const zone = ctx.db
+      .prepare('SELECT * FROM geofence_zones WHERE is_active = 1 ORDER BY id ASC LIMIT 1')
+      .get();
+
+    const summary = ctx.db
+      .prepare(`
+        SELECT
+          COUNT(*) AS total_logged,
+          SUM(CASE WHEN status = 'present' THEN 1 ELSE 0 END) AS present_count,
+          SUM(CASE WHEN status = 'late' THEN 1 ELSE 0 END) AS late_count,
+          SUM(CASE WHEN status = 'leave' THEN 1 ELSE 0 END) AS leave_count
+        FROM attendance
+        WHERE work_date = ?
+      `)
+      .get(workDate);
+
+    sendJson(ctx.res, 200, {
+      date: workDate,
+      zone: zone || null,
+      myToday: todayMine || null,
+      summary: {
+        totalLogged: summary.total_logged || 0,
+        presentCount: summary.present_count || 0,
+        lateCount: summary.late_count || 0,
+        leaveCount: summary.leave_count || 0,
+      },
+      records,
+    });
+  });
+
+  router.post('/api/attendance/check-in', requireAuth, async (ctx) => {
+    const body = await readJsonBody(ctx.req);
+    const today = todayIsoDate();
+    const existing = ctx.db
+      .prepare('SELECT * FROM attendance WHERE employee_id = ? AND work_date = ?')
+      .get(ctx.user.id, today);
+
+    if (existing && existing.check_in) {
+      throw new HttpError(409, 'تم تسجيل حضورك لهذا اليوم مسبقاً');
+    }
+
+    const zone = ctx.db
+      .prepare('SELECT * FROM geofence_zones WHERE is_active = 1 ORDER BY id ASC LIMIT 1')
+      .get();
+
+    let distanceMeters = null;
+    let withinZone = 1;
+    let checkInLat = null;
+    let checkInLng = null;
+
+    if (zone) {
+      if (body.lat === undefined || body.lng === undefined) {
+        throw new HttpError(400, 'يجب إرسال الموقع الجغرافي (lat/lng) للتحقق من نطاق الشركة');
+      }
+      checkInLat = Number(body.lat);
+      checkInLng = Number(body.lng);
+      if (!isValidCoord(checkInLat, checkInLng)) {
+        throw new HttpError(400, 'إحداثيات الموقع غير صالحة');
+      }
+      distanceMeters = haversineMeters(checkInLat, checkInLng, zone.lat, zone.lng);
+      withinZone = distanceMeters <= zone.radius_meters ? 1 : 0;
+      if (!withinZone) {
+        throw new HttpError(
+          403,
+          `أنت خارج نطاق الشركة المحدد (${zone.name}). المسافة الحالية: ${distanceMeters} م والمسموح: ${zone.radius_meters} م`,
+          { distance_meters: distanceMeters, radius_meters: zone.radius_meters }
+        );
+      }
+    }
+
+    const now = new Date();
+    let status = 'present';
+    if (ctx.user.shift_start_time) {
+      const [sh, sm] = ctx.user.shift_start_time.split(':').map(Number);
+      const shiftStart = new Date(now);
+      shiftStart.setUTCHours(sh, sm, 0, 0);
+      const graceMs = (ctx.user.shift_grace_minutes || 15) * 60_000;
+      if (now.getTime() > shiftStart.getTime() + graceMs) {
+        status = 'late';
+      }
+    }
+
+    if (existing) {
+      ctx.db
+        .prepare(`
+          UPDATE attendance
+          SET check_in = ?, status = ?, check_in_lat = ?, check_in_lng = ?,
+              distance_meters = ?, within_zone = ?, zone_name = ?, notes = ?
+          WHERE id = ?
+        `)
+        .run(
+          now.toISOString(), status, checkInLat, checkInLng,
+          distanceMeters, withinZone, zone?.name || '', String(body.notes || '').trim(), existing.id
+        );
+    } else {
+      ctx.db
+        .prepare(`
+          INSERT INTO attendance
+            (employee_id, work_date, check_in, status, work_minutes,
+             check_in_lat, check_in_lng, distance_meters, within_zone, zone_name, notes)
+          VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          ctx.user.id, today, now.toISOString(), status,
+          checkInLat, checkInLng, distanceMeters, withinZone, zone?.name || '', String(body.notes || '').trim()
+        );
+    }
+
+    const record = ctx.db
+      .prepare('SELECT * FROM attendance WHERE employee_id = ? AND work_date = ?')
+      .get(ctx.user.id, today);
+
+    sendJson(ctx.res, 201, {
+      record,
+      message: status === 'late'
+        ? `تم تسجيل الحضور (متأخر) داخل النطاق — ${distanceMeters ?? 0} م`
+        : `تم تسجيل الحضور داخل نطاق الشركة بنجاح — ${distanceMeters ?? 0} م`,
+    });
+  });
+
+  router.post('/api/attendance/check-out', requireAuth, async (ctx) => {
+    const today = todayIsoDate();
+    const existing = ctx.db
+      .prepare('SELECT * FROM attendance WHERE employee_id = ? AND work_date = ?')
+      .get(ctx.user.id, today);
+
+    if (!existing || !existing.check_in) {
+      throw new HttpError(400, 'يجب تسجيل الحضور أولاً قبل تسجيل الانصراف');
+    }
+    if (existing.check_out) {
+      throw new HttpError(409, 'تم تسجيل انصرافك لهذا اليوم مسبقاً');
+    }
+
+    const now = new Date();
+    const checkInMs = new Date(existing.check_in).getTime();
+    const workMinutes = Math.max(0, Math.round((now.getTime() - checkInMs) / 60_000));
+
+    ctx.db
+      .prepare('UPDATE attendance SET check_out = ?, work_minutes = ? WHERE id = ?')
+      .run(now.toISOString(), workMinutes, existing.id);
+
+    const record = ctx.db.prepare('SELECT * FROM attendance WHERE id = ?').get(existing.id);
+    sendJson(ctx.res, 200, { record, message: 'تم تسجيل الانصراف بنجاح' });
+  });
+
+  router.get('/api/leaves', requireAuth, (ctx) => {
+    const { status } = ctx.query;
+    const clauses = [];
+    const params = [];
+
+    if (ctx.user.role === 'agent') {
+      clauses.push('l.employee_id = ?');
+      params.push(ctx.user.id);
+    }
+    if (status) {
+      clauses.push('l.status = ?');
+      params.push(status);
+    }
+
+    const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const leaves = ctx.db
+      .prepare(`
+        SELECT l.*, e.full_name AS employee_name, e.job_title, e.avatar_color,
+               d.name AS department_name, r.full_name AS reviewer_name
+        FROM leave_requests l
+        JOIN employees e ON e.id = l.employee_id
+        LEFT JOIN departments d ON d.id = e.department_id
+        LEFT JOIN employees r ON r.id = l.reviewed_by
+        ${whereSql}
+        ORDER BY CASE l.status WHEN 'pending' THEN 1 WHEN 'approved' THEN 2 ELSE 3 END, l.created_at DESC
+      `)
+      .all(...params);
+
+    sendJson(ctx.res, 200, { leaves });
+  });
+
+  router.post('/api/leaves', requireAuth, async (ctx) => {
+    const body = await readJsonBody(ctx.req);
+    requireFields(body, ['leave_type', 'start_date', 'end_date', 'reason']);
+
+    if (!['annual', 'sick', 'emergency', 'permission'].includes(body.leave_type)) {
+      throw new HttpError(400, 'نوع الإجازة غير صالح');
+    }
+    if (body.end_date < body.start_date) {
+      throw new HttpError(400, 'تاريخ النهاية يجب أن يكون بعد تاريخ البداية أو مساوياً له');
+    }
+
+    const info = ctx.db
+      .prepare(`
+        INSERT INTO leave_requests (employee_id, leave_type, start_date, end_date, reason, status, created_at)
+        VALUES (?, ?, ?, ?, ?, 'pending', ?)
+      `)
+      .run(
+        ctx.user.id,
+        body.leave_type,
+        body.start_date,
+        body.end_date,
+        String(body.reason).trim(),
+        nowIso()
+      );
+
+    const newId = Number(info.lastInsertRowid);
+    const managers = ctx.db
+      .prepare("SELECT id FROM employees WHERE role IN ('admin', 'supervisor') AND id != ?")
+      .all(ctx.user.id);
+    for (const m of managers) {
+      createNotification(ctx.db, {
+        employeeId: m.id,
+        title: 'طلب إجازة جديد بانتظار المراجعة',
+        body: `${ctx.user.full_name}: ${body.start_date} إلى ${body.end_date}`,
+        kind: 'leave',
+        referenceId: newId,
+      });
+    }
+
+    const leave = ctx.db
+      .prepare(`
+        SELECT l.*, e.full_name AS employee_name, d.name AS department_name
+        FROM leave_requests l
+        JOIN employees e ON e.id = l.employee_id
+        LEFT JOIN departments d ON d.id = e.department_id
+        WHERE l.id = ?
+      `)
+      .get(newId);
+
+    sendJson(ctx.res, 201, { leave });
+  });
+
+  router.patch('/api/leaves/:id', requireAuth, requirePermission('approve_leaves'), async (ctx) => {
+    const id = Number(ctx.params.id);
+    const existing = ctx.db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(id);
+    if (!existing) throw new HttpError(404, 'طلب الإجازة غير موجود');
+
+    const body = await readJsonBody(ctx.req);
+    requireFields(body, ['status']);
+    if (!['approved', 'rejected'].includes(body.status)) {
+      throw new HttpError(400, 'قرار المراجعة غير صالح');
+    }
+
+    const now = nowIso();
+    ctx.db
+      .prepare(`
+        UPDATE leave_requests
+        SET status = ?, reviewed_by = ?, review_note = ?, reviewed_at = ?
+        WHERE id = ?
+      `)
+      .run(body.status, ctx.user.id, String(body.review_note || '').trim(), now, id);
+
+    createNotification(ctx.db, {
+      employeeId: existing.employee_id,
+      title: body.status === 'approved' ? 'تمت الموافقة على طلب الإجازة' : 'تم رفض طلب الإجازة',
+      body: body.review_note || `الفترة: ${existing.start_date} إلى ${existing.end_date}`,
+      kind: 'leave',
+      referenceId: id,
+    });
+
+    const updated = ctx.db
+      .prepare(`
+        SELECT l.*, e.full_name AS employee_name, r.full_name AS reviewer_name
+        FROM leave_requests l
+        JOIN employees e ON e.id = l.employee_id
+        LEFT JOIN employees r ON r.id = l.reviewed_by
+        WHERE l.id = ?
+      `)
+      .get(id);
+
+    sendJson(ctx.res, 200, { leave: updated });
+  });
+}

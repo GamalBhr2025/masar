@@ -1,0 +1,410 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import '../models/models.dart';
+import 'demo_backend.dart';
+
+class ApiException implements Exception {
+  final String message;
+  final int? statusCode;
+
+  ApiException(this.message, [this.statusCode]);
+
+  @override
+  String toString() => message;
+}
+
+class MasarApiClient {
+  MasarApiClient({
+    String? baseUrl,
+    http.Client? httpClient,
+  })  : baseUrl = (baseUrl ?? const String.fromEnvironment('API_URL', defaultValue: 'http://10.0.2.2:4000'))
+            .replaceAll(RegExp(r'/$'), ''),
+        _client = httpClient ?? http.Client();
+
+  String baseUrl;
+  String? _token;
+  MasarDemoBackend? _demo;
+  final http.Client _client;
+
+  bool get isDemoMode => _demo != null;
+
+  Employee startDemoMode(String email) {
+    _demo ??= MasarDemoBackend();
+    _token = 'demo-token';
+    return _demo!.loginByEmail(email);
+  }
+
+  void setBaseUrl(String url) {
+    baseUrl = url.trim().replaceAll(RegExp(r'/$'), '');
+  }
+
+  void setToken(String? token) {
+    _token = token;
+    if (token == null) _demo = null;
+  }
+
+  Map<String, String> get _headers => {
+        'Content-Type': 'application/json; charset=utf-8',
+        if (_token != null) 'Authorization': 'Bearer $_token',
+      };
+
+  Future<Map<String, dynamic>> _request(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+    Map<String, String>? query,
+  }) async {
+    final uri = Uri.parse('$baseUrl$path').replace(
+      queryParameters: query?.isEmpty ?? true ? null : query,
+    );
+
+    late http.Response res;
+    try {
+      switch (method) {
+        case 'GET':
+          res = await _client.get(uri, headers: _headers).timeout(const Duration(seconds: 10));
+        case 'POST':
+          res = await _client
+              .post(uri, headers: _headers, body: jsonEncode(body ?? {}))
+              .timeout(const Duration(seconds: 10));
+        case 'PUT':
+          res = await _client
+              .put(uri, headers: _headers, body: jsonEncode(body ?? {}))
+              .timeout(const Duration(seconds: 10));
+        case 'PATCH':
+          res = await _client
+              .patch(uri, headers: _headers, body: jsonEncode(body ?? {}))
+              .timeout(const Duration(seconds: 10));
+        default:
+          throw ApiException('طريقة طلب غير مدعومة');
+      }
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      throw ApiException('تعذر الاتصال بالخادم ($baseUrl). يمكنك تفعيل الوضع التجريبي المحلي أو ضبط رابط الخادم.');
+    }
+
+    Map<String, dynamic> data;
+    try {
+      data = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    } catch (_) {
+      data = {};
+    }
+
+    if (res.statusCode >= 400) {
+      throw ApiException((data['error'] as String?) ?? 'حدث خطأ غير متوقع (${res.statusCode})', res.statusCode);
+    }
+    return data;
+  }
+
+  Future<(String, Employee)> login(String email, String password) async {
+    _demo = null;
+    final data = await _request('POST', '/api/auth/login', body: {'email': email, 'password': password});
+    final token = data['token'] as String;
+    _token = token;
+    return (token, Employee.fromJson(data['user'] as Map<String, dynamic>));
+  }
+
+  Future<DashboardData> getDashboard() async {
+    if (_demo != null) return _demo!.getDashboard();
+    final data = await _request('GET', '/api/dashboard');
+    return DashboardData.fromJson(data);
+  }
+
+  Future<GeofenceZone?> getGeofence() async {
+    if (_demo != null) return _demo!.getGeofence();
+    final data = await _request('GET', '/api/geofence');
+    final z = data['zone'];
+    return z == null ? null : GeofenceZone.fromJson(z as Map<String, dynamic>);
+  }
+
+  Future<GeofenceZone> saveGeofence({
+    required String name,
+    required String address,
+    required double lat,
+    required double lng,
+    required int radiusMeters,
+  }) async {
+    if (_demo != null) {
+      return _demo!.saveGeofence(name: name, address: address, lat: lat, lng: lng, radiusMeters: radiusMeters);
+    }
+    final data = await _request('PUT', '/api/geofence', body: {
+      'name': name,
+      'address': address,
+      'lat': lat,
+      'lng': lng,
+      'radius_meters': radiusMeters,
+    });
+    return GeofenceZone.fromJson(data['zone'] as Map<String, dynamic>);
+  }
+
+  Future<List<PermissionDefinition>> getPermissionDefinitions() async {
+    if (_demo != null) return _demo!.getPermissionDefs();
+    final data = await _request('GET', '/api/permissions/definitions');
+    return (data['permissions'] as List<dynamic>)
+        .map((e) => PermissionDefinition.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<Employee> updateEmployeePermissions(int employeeId, Map<String, bool> permissions) async {
+    if (_demo != null) return _demo!.updatePermissions(employeeId, permissions);
+    final data = await _request('PUT', '/api/employees/$employeeId/permissions', body: {'permissions': permissions});
+    return Employee.fromJson(data['employee'] as Map<String, dynamic>);
+  }
+
+  Future<void> updateEmployeeLocation(int employeeId, double lat, double lng) async {
+    if (_demo != null) {
+      _demo!.updateEmployeeLocation(employeeId, lat, lng);
+      return;
+    }
+    await _request('PATCH', '/api/employees/$employeeId/location', body: {'lat': lat, 'lng': lng});
+  }
+
+  Future<List<Department>> getDepartments() async {
+    if (_demo != null) return _demo!.getDepartments();
+    final data = await _request('GET', '/api/departments');
+    return (data['departments'] as List<dynamic>)
+        .map((e) => Department.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<Department> createDepartment({required String name, String description = '', int? managerId}) async {
+    if (_demo != null) return _demo!.createDepartment(name: name, description: description, managerId: managerId);
+    final data = await _request('POST', '/api/departments', body: {
+      'name': name,
+      'description': description,
+      'manager_id': managerId,
+    });
+    return Department.fromJson(data['department'] as Map<String, dynamic>);
+  }
+
+  Future<Department> updateDepartmentManager(int deptId, int? managerId) async {
+    if (_demo != null) return _demo!.updateDepartmentManager(deptId, managerId);
+    final data = await _request('PATCH', '/api/departments/$deptId', body: {'manager_id': managerId});
+    return Department.fromJson(data['department'] as Map<String, dynamic>);
+  }
+
+  Future<List<Shift>> getShifts() async {
+    if (_demo != null) return _demo!.getShifts();
+    final data = await _request('GET', '/api/shifts');
+    return (data['shifts'] as List<dynamic>)
+        .map((e) => Shift.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<List<Employee>> getEmployees({int? departmentId, String? search}) async {
+    if (_demo != null) return _demo!.getEmployees(departmentId: departmentId, search: search);
+    final query = <String, String>{};
+    if (departmentId != null) query['department_id'] = '$departmentId';
+    if (search != null && search.trim().isNotEmpty) query['search'] = search.trim();
+    final data = await _request('GET', '/api/employees', query: query);
+    return (data['employees'] as List<dynamic>)
+        .map((e) => Employee.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<Employee> createEmployee(Map<String, dynamic> payload) async {
+    if (_demo != null) return _demo!.createEmployee(payload);
+    final data = await _request('POST', '/api/employees', body: payload);
+    return Employee.fromJson(data['employee'] as Map<String, dynamic>);
+  }
+
+  Future<List<Ticket>> getTickets({String? status, String? search, bool mine = false}) async {
+    if (_demo != null) return _demo!.getTickets(status: status, search: search);
+    final query = <String, String>{};
+    if (status != null && status.isNotEmpty) query['status'] = status;
+    if (search != null && search.trim().isNotEmpty) query['search'] = search.trim();
+    if (mine) query['mine'] = 'true';
+    final data = await _request('GET', '/api/tickets', query: query);
+    return (data['tickets'] as List<dynamic>)
+        .map((e) => Ticket.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<(Ticket, List<TicketNote>, List<TaskReport>, List<TaskRejection>)> getTicketDetail(int id) async {
+    if (_demo != null) return _demo!.getTicketDetail(id);
+    final data = await _request('GET', '/api/tickets/$id');
+    return (
+      Ticket.fromJson(data['ticket'] as Map<String, dynamic>),
+      (data['notes'] as List<dynamic>).map((e) => TicketNote.fromJson(e as Map<String, dynamic>)).toList(),
+      (data['reports'] as List<dynamic>? ?? []).map((e) => TaskReport.fromJson(e as Map<String, dynamic>)).toList(),
+      (data['rejections'] as List<dynamic>? ?? []).map((e) => TaskRejection.fromJson(e as Map<String, dynamic>)).toList(),
+    );
+  }
+
+  Future<Ticket> createTicket(Map<String, dynamic> payload) async {
+    if (_demo != null) return _demo!.createTicket(payload);
+    final data = await _request('POST', '/api/tickets', body: payload);
+    return Ticket.fromJson(data['ticket'] as Map<String, dynamic>);
+  }
+
+  Future<Ticket> updateTicket(int id, Map<String, dynamic> payload) async {
+    if (_demo != null) return _demo!.updateTicket(id, payload);
+    final data = await _request('PATCH', '/api/tickets/$id', body: payload);
+    return Ticket.fromJson(data['ticket'] as Map<String, dynamic>);
+  }
+
+  Future<Ticket> updateFieldStatus(int id, String fieldStatus, {String rejectionReason = ''}) async {
+    if (_demo != null) return _demo!.updateFieldStatus(id, fieldStatus, rejectionReason: rejectionReason);
+    final data = await _request('POST', '/api/tickets/$id/field-status', body: {
+      'field_status': fieldStatus,
+      'rejection_reason': rejectionReason,
+    });
+    return Ticket.fromJson(data['ticket'] as Map<String, dynamic>);
+  }
+
+  Future<Ticket> transferTicket(int id, int toEmployeeId, {String reason = ''}) async {
+    if (_demo != null) return _demo!.transferTicket(id, toEmployeeId, reason);
+    final data = await _request('POST', '/api/tickets/$id/transfer', body: {
+      'to_employee_id': toEmployeeId,
+      'reason': reason,
+    });
+    return Ticket.fromJson(data['ticket'] as Map<String, dynamic>);
+  }
+
+  Future<Ticket> updateAssistants(int id, List<int> assistantIds) async {
+    if (_demo != null) return _demo!.updateAssistants(id, assistantIds);
+    final data = await _request('PUT', '/api/tickets/$id/assistants', body: {'assistant_ids': assistantIds});
+    return Ticket.fromJson(data['ticket'] as Map<String, dynamic>);
+  }
+
+  Future<TaskReport> addTaskReport(int ticketId, Map<String, dynamic> payload) async {
+    if (_demo != null) return _demo!.addReport(ticketId, payload);
+    final data = await _request('POST', '/api/tickets/$ticketId/reports', body: payload);
+    return TaskReport.fromJson(data['report'] as Map<String, dynamic>);
+  }
+
+  Future<TicketNote> addTicketNote(int ticketId, String content, {bool isInternal = true}) async {
+    if (_demo != null) return _demo!.addTicketNote(ticketId, content, isInternal);
+    final data = await _request('POST', '/api/tickets/$ticketId/notes', body: {
+      'content': content,
+      'is_internal': isInternal,
+    });
+    return TicketNote.fromJson(data['note'] as Map<String, dynamic>);
+  }
+
+  Future<Map<String, dynamic>> getMapOverview() async {
+    if (_demo != null) return _demo!.getMapOverview();
+    final data = await _request('GET', '/api/map/overview');
+    return {
+      'zone': data['zone'] == null ? null : GeofenceZone.fromJson(data['zone'] as Map<String, dynamic>),
+      'technicians': (data['technicians'] as List<dynamic>)
+          .map((e) => Employee.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      'tasks': (data['tasks'] as List<dynamic>).map((e) => Ticket.fromJson(e as Map<String, dynamic>)).toList(),
+      'nearbyAlerts': (data['nearbyAlerts'] as List<dynamic>? ?? [])
+          .map((e) => NearbyAlert.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    };
+  }
+
+  Future<List<TechnicianEvaluation>> getEvaluations() async {
+    if (_demo != null) return _demo!.getEvaluations();
+    final data = await _request('GET', '/api/evaluations');
+    return (data['evaluations'] as List<dynamic>)
+        .map((e) => TechnicianEvaluation.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> getAttendance() async {
+    if (_demo != null) return _demo!.getAttendance();
+    return _request('GET', '/api/attendance');
+  }
+
+  Future<String> checkIn({double? lat, double? lng, String notes = ''}) async {
+    if (_demo != null) {
+      try {
+        return _demo!.checkIn(lat: lat, lng: lng);
+      } catch (e) {
+        throw ApiException(e.toString().replaceFirst('Exception: ', ''));
+      }
+    }
+    final data = await _request('POST', '/api/attendance/check-in', body: {
+      'lat': lat,
+      'lng': lng,
+      'notes': notes,
+    });
+    return (data['message'] as String?) ?? 'تم تسجيل الحضور';
+  }
+
+  Future<String> checkOut() async {
+    if (_demo != null) return _demo!.checkOut();
+    final data = await _request('POST', '/api/attendance/check-out');
+    return (data['message'] as String?) ?? 'تم تسجيل الانصراف';
+  }
+
+  Future<List<InternalRequest>> getInternalRequests() async {
+    if (_demo != null) return _demo!.getInternalRequests();
+    final data = await _request('GET', '/api/internal-requests');
+    return (data['requests'] as List<dynamic>)
+        .map((e) => InternalRequest.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<InternalRequest> createInternalRequest(Map<String, dynamic> payload) async {
+    if (_demo != null) return _demo!.createInternalRequest(payload);
+    final data = await _request('POST', '/api/internal-requests', body: payload);
+    return InternalRequest.fromJson(data['request'] as Map<String, dynamic>);
+  }
+
+  Future<InternalRequest> updateInternalRequestStatus(int id, String status) async {
+    if (_demo != null) return _demo!.updateInternalRequestStatus(id, status);
+    final data = await _request('PATCH', '/api/internal-requests/$id', body: {'status': status});
+    return InternalRequest.fromJson(data['request'] as Map<String, dynamic>);
+  }
+
+  Future<InternalRequest> transferInternalRequest(int id, int toDepartmentId, {String reason = ''}) async {
+    if (_demo != null) return _demo!.transferInternalRequest(id, toDepartmentId, reason);
+    final data = await _request('POST', '/api/internal-requests/$id/transfer', body: {
+      'to_department_id': toDepartmentId,
+      'reason': reason,
+    });
+    return InternalRequest.fromJson(data['request'] as Map<String, dynamic>);
+  }
+
+  Future<List<LeaveRequest>> getLeaves() async {
+    if (_demo != null) return _demo!.getLeaves();
+    final data = await _request('GET', '/api/leaves');
+    return (data['leaves'] as List<dynamic>)
+        .map((e) => LeaveRequest.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<LeaveRequest> createLeave(Map<String, dynamic> payload) async {
+    if (_demo != null) return _demo!.createLeave(payload);
+    final data = await _request('POST', '/api/leaves', body: payload);
+    return LeaveRequest.fromJson(data['leave'] as Map<String, dynamic>);
+  }
+
+  Future<LeaveRequest> reviewLeave(int id, String status, {String note = ''}) async {
+    if (_demo != null) return _demo!.reviewLeave(id, status, note);
+    final data = await _request('PATCH', '/api/leaves/$id', body: {'status': status, 'review_note': note});
+    return LeaveRequest.fromJson(data['leave'] as Map<String, dynamic>);
+  }
+
+  Future<(int, List<AppNotification>)> getNotifications() async {
+    if (_demo != null) return _demo!.getNotifications();
+    final data = await _request('GET', '/api/notifications');
+    final unread = (data['unreadCount'] ?? 0) as int;
+    final list = (data['notifications'] as List<dynamic>)
+        .map((e) => AppNotification.fromJson(e as Map<String, dynamic>))
+        .toList();
+    return (unread, list);
+  }
+
+  Future<void> markNotificationRead(int id) async {
+    if (_demo != null) {
+      _demo!.markRead(id);
+      return;
+    }
+    await _request('PATCH', '/api/notifications/$id/read');
+  }
+
+  Future<void> markAllNotificationsRead() async {
+    if (_demo != null) {
+      _demo!.markAllRead();
+      return;
+    }
+    await _request('POST', '/api/notifications/read-all');
+  }
+}

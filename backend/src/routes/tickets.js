@@ -1,0 +1,598 @@
+import { computeSlaDeadlines, createNotification } from '../db/database.js';
+import { requireAuth, requirePermission } from '../middleware/auth.js';
+import { HttpError, nowIso, readJsonBody, requireFields, sendJson } from '../utils/http.js';
+
+export const VALID_FIELD_STATUSES = [
+  'assigned',
+  'accepted',
+  'rejected',
+  'started_trip',
+  'arrived',
+  'work_started',
+  'paused_later',
+  'completed',
+  'departed',
+];
+
+function safeParseArray(str) {
+  if (!str) return [];
+  try {
+    const v = JSON.parse(str);
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+
+function enrichTicket(db, row) {
+  if (!row) return null;
+  const now = Date.now();
+  const isClosed = row.status === 'resolved' || row.status === 'closed';
+  const resolveDueMs = new Date(row.sla_resolve_due_at).getTime();
+  const responseDueMs = new Date(row.sla_response_due_at).getTime();
+  const resolvedAtMs = row.resolved_at ? new Date(row.resolved_at).getTime() : now;
+  const firstRespMs = row.first_responded_at ? new Date(row.first_responded_at).getTime() : now;
+
+  let slaState = 'on_track';
+  if (resolvedAtMs > resolveDueMs) {
+    slaState = 'breached';
+  } else if (!isClosed && resolveDueMs - now < 60 * 60_000) {
+    slaState = 'at_risk';
+  }
+
+  const assistantIds = safeParseArray(row.assistant_ids_json);
+  let assistants = [];
+  if (assistantIds.length > 0 && db) {
+    const placeholders = assistantIds.map(() => '?').join(',');
+    assistants = db
+      .prepare(`SELECT id, full_name, job_title, avatar_color FROM employees WHERE id IN (${placeholders})`)
+      .all(...assistantIds);
+  }
+
+  return {
+    ...row,
+    assistant_ids: assistantIds,
+    assistants,
+    transfer_history: safeParseArray(row.transfer_history_json),
+    sla_state: slaState,
+    response_breached: firstRespMs > responseDueMs,
+    resolve_minutes_remaining: isClosed ? 0 : Math.round((resolveDueMs - now) / 60_000),
+  };
+}
+
+function loadTicketRow(db, id) {
+  return db
+    .prepare(`
+      SELECT t.*,
+             d.name AS department_name,
+             a.full_name AS assignee_name,
+             a.avatar_color AS assignee_color,
+             a.job_title AS assignee_job_title,
+             s.full_name AS supervisor_name,
+             c.full_name AS creator_name,
+             (SELECT COUNT(*) FROM ticket_notes n WHERE n.ticket_id = t.id) AS notes_count,
+             (SELECT COUNT(*) FROM task_reports r WHERE r.ticket_id = t.id) AS reports_count
+      FROM tickets t
+      LEFT JOIN departments d ON d.id = t.department_id
+      LEFT JOIN employees a ON a.id = t.assignee_id
+      LEFT JOIN employees s ON s.id = t.supervisor_id
+      LEFT JOIN employees c ON c.id = t.created_by
+      WHERE t.id = ?
+    `)
+    .get(id);
+}
+
+export function registerTicketRoutes(router) {
+  router.get('/api/tickets', requireAuth, (ctx) => {
+    const { status, field_status, priority, assignee_id, department_id, search, mine } = ctx.query;
+    const clauses = [];
+    const params = [];
+
+    if (mine === 'true') {
+      clauses.push('(t.assignee_id = ? OR t.assistant_ids_json LIKE ?)');
+      params.push(ctx.user.id, `%${ctx.user.id}%`);
+    } else if (ctx.user.role === 'agent' && !assignee_id) {
+      clauses.push('(t.assignee_id = ? OR t.assignee_id IS NULL OR t.created_by = ? OR t.assistant_ids_json LIKE ?)');
+      params.push(ctx.user.id, ctx.user.id, `%${ctx.user.id}%`);
+    }
+
+    if (status) {
+      clauses.push('t.status = ?');
+      params.push(status);
+    }
+    if (field_status) {
+      clauses.push('t.field_status = ?');
+      params.push(field_status);
+    }
+    if (priority) {
+      clauses.push('t.priority = ?');
+      params.push(priority);
+    }
+    if (assignee_id === 'unassigned') {
+      clauses.push('t.assignee_id IS NULL');
+    } else if (assignee_id) {
+      clauses.push('t.assignee_id = ?');
+      params.push(Number(assignee_id));
+    }
+    if (department_id) {
+      clauses.push('t.department_id = ?');
+      params.push(Number(department_id));
+    }
+    if (search) {
+      clauses.push('(t.title LIKE ? OR t.ticket_number LIKE ? OR t.requester_name LIKE ? OR t.client_address LIKE ?)');
+      const term = `%${search.trim()}%`;
+      params.push(term, term, term, term);
+    }
+
+    const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = ctx.db
+      .prepare(`
+        SELECT t.*,
+               d.name AS department_name,
+               a.full_name AS assignee_name,
+               a.avatar_color AS assignee_color,
+               s.full_name AS supervisor_name,
+               c.full_name AS creator_name,
+               (SELECT COUNT(*) FROM ticket_notes n WHERE n.ticket_id = t.id) AS notes_count,
+               (SELECT COUNT(*) FROM task_reports r WHERE r.ticket_id = t.id) AS reports_count
+        FROM tickets t
+        LEFT JOIN departments d ON d.id = t.department_id
+        LEFT JOIN employees a ON a.id = t.assignee_id
+        LEFT JOIN employees s ON s.id = t.supervisor_id
+        LEFT JOIN employees c ON c.id = t.created_by
+        ${whereSql}
+        ORDER BY
+          CASE t.status WHEN 'open' THEN 1 WHEN 'in_progress' THEN 2 WHEN 'waiting' THEN 3 WHEN 'resolved' THEN 4 ELSE 5 END,
+          CASE t.priority WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
+          t.created_at DESC
+      `)
+      .all(...params);
+
+    sendJson(ctx.res, 200, { tickets: rows.map((r) => enrichTicket(ctx.db, r)) });
+  });
+
+  router.get('/api/tickets/:id', requireAuth, (ctx) => {
+    const id = Number(ctx.params.id);
+    const row = loadTicketRow(ctx.db, id);
+    if (!row) throw new HttpError(404, 'المهمة غير موجودة');
+
+    const notes = ctx.db
+      .prepare(`
+        SELECT n.*, e.full_name AS author_name, e.role AS author_role, e.avatar_color AS author_color
+        FROM ticket_notes n
+        LEFT JOIN employees e ON e.id = n.author_id
+        WHERE n.ticket_id = ?
+        ORDER BY n.created_at ASC
+      `)
+      .all(id);
+
+    const reports = ctx.db
+      .prepare(`
+        SELECT r.*, e.full_name AS author_name, e.avatar_color AS author_color
+        FROM task_reports r
+        LEFT JOIN employees e ON e.id = r.author_id
+        WHERE r.ticket_id = ?
+        ORDER BY r.created_at DESC
+      `)
+      .all(id);
+
+    const rejections = ctx.db
+      .prepare(`
+        SELECT tr.*, e.full_name AS employee_name
+        FROM task_rejections tr
+        LEFT JOIN employees e ON e.id = tr.employee_id
+        WHERE tr.ticket_id = ?
+        ORDER BY tr.created_at DESC
+      `)
+      .all(id);
+
+    sendJson(ctx.res, 200, {
+      ticket: enrichTicket(ctx.db, row),
+      notes: notes.map((n) => ({ ...n, is_internal: Boolean(n.is_internal) })),
+      reports,
+      rejections,
+    });
+  });
+
+  router.post('/api/tickets', requireAuth, requirePermission('manage_tasks'), async (ctx) => {
+    const body = await readJsonBody(ctx.req);
+    requireFields(body, ['title', 'description', 'requester_name']);
+
+    const priority = ['low', 'medium', 'high', 'critical'].includes(body.priority)
+      ? body.priority
+      : 'medium';
+    const createdAt = new Date();
+    const sla = computeSlaDeadlines(priority, createdAt);
+    const last = ctx.db.prepare('SELECT COALESCE(MAX(id), 0) AS max_id FROM tickets').get();
+    const ticketNumber = `TK-${2041 + Number(last.max_id)}`;
+    const assigneeId = body.assignee_id ? Number(body.assignee_id) : null;
+    const supervisorId = body.supervisor_id ? Number(body.supervisor_id) : ctx.user.id;
+    const assistantIds = Array.isArray(body.assistant_ids)
+      ? body.assistant_ids.map(Number).filter((n) => !Number.isNaN(n))
+      : [];
+
+    const info = ctx.db
+      .prepare(`
+        INSERT INTO tickets
+          (ticket_number, title, description, category, priority, status, field_status,
+           requester_name, requester_contact, client_address, client_lat, client_lng,
+           department_id, supervisor_id, assignee_id, assistant_ids_json,
+           created_by, sla_response_due_at, sla_resolve_due_at, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 'open', 'assigned', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        ticketNumber,
+        String(body.title).trim(),
+        String(body.description).trim(),
+        String(body.category || 'دعم تقني').trim(),
+        priority,
+        String(body.requester_name).trim(),
+        String(body.requester_contact || '').trim(),
+        String(body.client_address || '').trim(),
+        body.client_lat !== undefined && body.client_lat !== null ? Number(body.client_lat) : 30.049,
+        body.client_lng !== undefined && body.client_lng !== null ? Number(body.client_lng) : 31.239,
+        body.department_id ? Number(body.department_id) : ctx.user.department_id,
+        supervisorId,
+        assigneeId,
+        JSON.stringify(assistantIds),
+        ctx.user.id,
+        sla.slaResponseDueAt,
+        sla.slaResolveDueAt,
+        createdAt.toISOString(),
+        createdAt.toISOString()
+      );
+
+    const newId = Number(info.lastInsertRowid);
+    if (assigneeId && assigneeId !== ctx.user.id) {
+      createNotification(ctx.db, {
+        employeeId: assigneeId,
+        title: `مهمة جديدة مسندة إليك (${ticketNumber})`,
+        body: String(body.title).trim(),
+        kind: priority === 'critical' ? 'sla' : 'ticket',
+        referenceId: newId,
+      });
+    }
+    for (const aid of assistantIds) {
+      if (aid !== ctx.user.id) {
+        createNotification(ctx.db, {
+          employeeId: aid,
+          title: `تم تكليفك كفني مساعد (${ticketNumber})`,
+          body: String(body.title).trim(),
+          kind: 'ticket',
+          referenceId: newId,
+        });
+      }
+    }
+
+    sendJson(ctx.res, 201, { ticket: enrichTicket(ctx.db, loadTicketRow(ctx.db, newId)) });
+  });
+
+  router.patch('/api/tickets/:id', requireAuth, async (ctx) => {
+    const id = Number(ctx.params.id);
+    const existing = ctx.db.prepare('SELECT * FROM tickets WHERE id = ?').get(id);
+    if (!existing) throw new HttpError(404, 'المهمة غير موجودة');
+
+    const body = await readJsonBody(ctx.req);
+    const updates = [];
+    const params = [];
+    const now = nowIso();
+
+    if (body.title !== undefined) {
+      updates.push('title = ?');
+      params.push(String(body.title).trim());
+    }
+    if (body.description !== undefined) {
+      updates.push('description = ?');
+      params.push(String(body.description).trim());
+    }
+    if (body.priority !== undefined) {
+      if (!['low', 'medium', 'high', 'critical'].includes(body.priority)) {
+        throw new HttpError(400, 'الأولوية غير صالحة');
+      }
+      updates.push('priority = ?');
+      params.push(body.priority);
+    }
+    if (body.supervisor_id !== undefined) {
+      updates.push('supervisor_id = ?');
+      params.push(body.supervisor_id ? Number(body.supervisor_id) : null);
+    }
+    if (body.status !== undefined) {
+      if (!['open', 'in_progress', 'waiting', 'resolved', 'closed'].includes(body.status)) {
+        throw new HttpError(400, 'حالة التذكرة غير صالحة');
+      }
+      updates.push('status = ?');
+      params.push(body.status);
+      if (body.status === 'in_progress' && !existing.first_responded_at) {
+        updates.push('first_responded_at = ?');
+        params.push(now);
+      }
+      if ((body.status === 'resolved' || body.status === 'closed') && !existing.resolved_at) {
+        updates.push('resolved_at = ?');
+        params.push(now);
+      }
+    }
+    if (body.assignee_id !== undefined) {
+      const nextAssignee = body.assignee_id ? Number(body.assignee_id) : null;
+      updates.push('assignee_id = ?');
+      params.push(nextAssignee);
+      if (nextAssignee && nextAssignee !== existing.assignee_id && nextAssignee !== ctx.user.id) {
+        createNotification(ctx.db, {
+          employeeId: nextAssignee,
+          title: `تم إسناد المهمة ${existing.ticket_number} إليك`,
+          body: existing.title,
+          kind: 'ticket',
+          referenceId: id,
+        });
+      }
+    }
+
+    if (updates.length === 0) throw new HttpError(400, 'لا توجد تغييرات لحفظها');
+
+    updates.push('updated_at = ?');
+    params.push(now, id);
+    ctx.db.prepare(`UPDATE tickets SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+
+    sendJson(ctx.res, 200, { ticket: enrichTicket(ctx.db, loadTicketRow(ctx.db, id)) });
+  });
+
+  // Field lifecycle status update (accept, reject with reason, started_trip, arrived, work_started, paused_later, completed, departed)
+  router.post('/api/tickets/:id/field-status', requireAuth, async (ctx) => {
+    const id = Number(ctx.params.id);
+    const existing = ctx.db.prepare('SELECT * FROM tickets WHERE id = ?').get(id);
+    if (!existing) throw new HttpError(404, 'المهمة غير موجودة');
+
+    const body = await readJsonBody(ctx.req);
+    requireFields(body, ['field_status']);
+    const nextStatus = String(body.field_status);
+    if (!VALID_FIELD_STATUSES.includes(nextStatus)) {
+      throw new HttpError(400, 'حالة العمل الميداني غير صالحة');
+    }
+
+    const now = nowIso();
+    const updates = ['field_status = ?', 'updated_at = ?'];
+    const params = [nextStatus, now];
+
+    if (nextStatus === 'rejected') {
+      const reason = String(body.rejection_reason || '').trim();
+      if (!reason) {
+        throw new HttpError(400, 'يجب ذكر سبب رفض المهمة ليظهر للمشرف والتقييم');
+      }
+      updates.push('rejection_reason = ?', 'rejected_at = ?', "status = 'open'", 'assignee_id = NULL');
+      params.push(reason, now);
+
+      ctx.db
+        .prepare(`
+          INSERT INTO task_rejections (ticket_id, employee_id, supervisor_id, reason, created_at)
+          VALUES (?, ?, ?, ?, ?)
+        `)
+        .run(id, ctx.user.id, existing.supervisor_id || null, reason, now);
+
+      if (existing.supervisor_id) {
+        createNotification(ctx.db, {
+          employeeId: existing.supervisor_id,
+          title: `تم رفض المهمة ${existing.ticket_number} — ${ctx.user.full_name}`,
+          body: `السبب: ${reason}`,
+          kind: 'evaluation',
+          referenceId: id,
+        });
+      }
+    } else if (nextStatus === 'accepted') {
+      updates.push("status = 'in_progress'");
+      if (!existing.first_responded_at) {
+        updates.push('first_responded_at = ?');
+        params.push(now);
+      }
+      if (!existing.assignee_id) {
+        updates.push('assignee_id = ?');
+        params.push(ctx.user.id);
+      }
+    } else if (nextStatus === 'started_trip') {
+      updates.push("status = 'in_progress'", 'started_trip_at = ?');
+      params.push(now);
+    } else if (nextStatus === 'arrived') {
+      updates.push('arrived_at = ?');
+      params.push(now);
+    } else if (nextStatus === 'work_started') {
+      updates.push("status = 'in_progress'", 'work_started_at = ?');
+      params.push(now);
+    } else if (nextStatus === 'paused_later') {
+      updates.push("status = 'waiting'");
+    } else if (nextStatus === 'completed') {
+      updates.push("status = 'resolved'", 'completed_at = ?', 'resolved_at = ?');
+      params.push(now, now);
+      if (existing.supervisor_id) {
+        createNotification(ctx.db, {
+          employeeId: existing.supervisor_id,
+          title: `تم إنهاء المهمة ${existing.ticket_number}`,
+          body: `أنهى ${ctx.user.full_name} العمل على "${existing.title}"`,
+          kind: 'ticket',
+          referenceId: id,
+        });
+      }
+    } else if (nextStatus === 'departed') {
+      updates.push("status = 'resolved'", 'departed_at = ?');
+      params.push(now);
+      if (!existing.resolved_at) {
+        updates.push('resolved_at = ?');
+        params.push(now);
+      }
+    }
+
+    params.push(id);
+    ctx.db.prepare(`UPDATE tickets SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+
+    sendJson(ctx.res, 200, { ticket: enrichTicket(ctx.db, loadTicketRow(ctx.db, id)) });
+  });
+
+  // Transfer task to another technician
+  router.post('/api/tickets/:id/transfer', requireAuth, requirePermission('manage_tasks'), async (ctx) => {
+    const id = Number(ctx.params.id);
+    const existing = ctx.db.prepare('SELECT * FROM tickets WHERE id = ?').get(id);
+    if (!existing) throw new HttpError(404, 'المهمة غير موجودة');
+
+    const body = await readJsonBody(ctx.req);
+    requireFields(body, ['to_employee_id']);
+    const toId = Number(body.to_employee_id);
+    const target = ctx.db.prepare('SELECT id, full_name FROM employees WHERE id = ?').get(toId);
+    if (!target) throw new HttpError(404, 'الفني المستهدف غير موجود');
+
+    const prevEmp = existing.assignee_id
+      ? ctx.db.prepare('SELECT full_name FROM employees WHERE id = ?').get(existing.assignee_id)
+      : null;
+
+    const history = safeParseArray(existing.transfer_history_json);
+    const now = nowIso();
+    history.push({
+      from: prevEmp?.full_name || 'غير مسندة',
+      to: target.full_name,
+      by: ctx.user.full_name,
+      reason: String(body.reason || 'إعادة توزيع المهام').trim(),
+      at: now,
+    });
+
+    ctx.db
+      .prepare(`
+        UPDATE tickets
+        SET assignee_id = ?, field_status = 'assigned', transfer_history_json = ?, updated_at = ?
+        WHERE id = ?
+      `)
+      .run(toId, JSON.stringify(history), now, id);
+
+    createNotification(ctx.db, {
+      employeeId: toId,
+      title: `تم تحويل المهمة ${existing.ticket_number} إليك`,
+      body: `${existing.title} — ${body.reason || 'بواسطة المشرف'}`,
+      kind: 'ticket',
+      referenceId: id,
+    });
+
+    sendJson(ctx.res, 200, { ticket: enrichTicket(ctx.db, loadTicketRow(ctx.db, id)) });
+  });
+
+  // Update assistant technicians on a task
+  router.put('/api/tickets/:id/assistants', requireAuth, requirePermission('manage_tasks'), async (ctx) => {
+    const id = Number(ctx.params.id);
+    const existing = ctx.db.prepare('SELECT * FROM tickets WHERE id = ?').get(id);
+    if (!existing) throw new HttpError(404, 'المهمة غير موجودة');
+
+    const body = await readJsonBody(ctx.req);
+    const assistantIds = Array.isArray(body.assistant_ids)
+      ? [...new Set(body.assistant_ids.map(Number).filter((n) => !Number.isNaN(n) && n !== existing.assignee_id))]
+      : [];
+
+    const prev = safeParseArray(existing.assistant_ids_json);
+    ctx.db
+      .prepare('UPDATE tickets SET assistant_ids_json = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify(assistantIds), nowIso(), id);
+
+    for (const aid of assistantIds) {
+      if (!prev.includes(aid) && aid !== ctx.user.id) {
+        createNotification(ctx.db, {
+          employeeId: aid,
+          title: `تم إرسالك للمساعدة في ${existing.ticket_number}`,
+          body: existing.title,
+          kind: 'ticket',
+          referenceId: id,
+        });
+      }
+    }
+
+    sendJson(ctx.res, 200, { ticket: enrichTicket(ctx.db, loadTicketRow(ctx.db, id)) });
+  });
+
+  // Submit task report
+  router.post('/api/tickets/:id/reports', requireAuth, async (ctx) => {
+    const id = Number(ctx.params.id);
+    const ticket = ctx.db.prepare('SELECT * FROM tickets WHERE id = ?').get(id);
+    if (!ticket) throw new HttpError(404, 'المهمة غير موجودة');
+
+    const body = await readJsonBody(ctx.req);
+    requireFields(body, ['summary']);
+    const now = nowIso();
+
+    const info = ctx.db
+      .prepare(`
+        INSERT INTO task_reports
+          (ticket_id, author_id, summary, parts_used, recommendations, duration_minutes, client_status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        id,
+        ctx.user.id,
+        String(body.summary).trim(),
+        String(body.parts_used || '').trim(),
+        String(body.recommendations || '').trim(),
+        Math.max(0, Math.round(Number(body.duration_minutes || 0))),
+        String(body.client_status || 'مكتمل').trim(),
+        now
+      );
+
+    if (ticket.supervisor_id && ticket.supervisor_id !== ctx.user.id) {
+      createNotification(ctx.db, {
+        employeeId: ticket.supervisor_id,
+        title: `تقرير مهمة جديد (${ticket.ticket_number})`,
+        body: `قدّمه ${ctx.user.full_name}`,
+        kind: 'ticket',
+        referenceId: id,
+      });
+    }
+
+    const report = ctx.db
+      .prepare(`
+        SELECT r.*, e.full_name AS author_name, e.avatar_color AS author_color
+        FROM task_reports r
+        LEFT JOIN employees e ON e.id = r.author_id
+        WHERE r.id = ?
+      `)
+      .get(Number(info.lastInsertRowid));
+
+    sendJson(ctx.res, 201, { report });
+  });
+
+  router.post('/api/tickets/:id/notes', requireAuth, async (ctx) => {
+    const id = Number(ctx.params.id);
+    const ticket = ctx.db.prepare('SELECT * FROM tickets WHERE id = ?').get(id);
+    if (!ticket) throw new HttpError(404, 'التذكرة غير موجودة');
+
+    const body = await readJsonBody(ctx.req);
+    requireFields(body, ['content']);
+    const now = nowIso();
+    const isInternal = body.is_internal === undefined ? 1 : body.is_internal ? 1 : 0;
+
+    const info = ctx.db
+      .prepare(`
+        INSERT INTO ticket_notes (ticket_id, author_id, content, is_internal, created_at)
+        VALUES (?, ?, ?, ?, ?)
+      `)
+      .run(id, ctx.user.id, String(body.content).trim(), isInternal, now);
+
+    if (!ticket.first_responded_at) {
+      ctx.db
+        .prepare('UPDATE tickets SET first_responded_at = ?, updated_at = ? WHERE id = ?')
+        .run(now, now, id);
+    } else {
+      ctx.db.prepare('UPDATE tickets SET updated_at = ? WHERE id = ?').run(now, id);
+    }
+
+    if (ticket.assignee_id && ticket.assignee_id !== ctx.user.id) {
+      createNotification(ctx.db, {
+        employeeId: ticket.assignee_id,
+        title: `ملاحظة جديدة على ${ticket.ticket_number}`,
+        body: `${ctx.user.full_name}: ${String(body.content).trim().slice(0, 80)}`,
+        kind: 'ticket',
+        referenceId: id,
+      });
+    }
+
+    const note = ctx.db
+      .prepare(`
+        SELECT n.*, e.full_name AS author_name, e.role AS author_role, e.avatar_color AS author_color
+        FROM ticket_notes n
+        LEFT JOIN employees e ON e.id = n.author_id
+        WHERE n.id = ?
+      `)
+      .get(Number(info.lastInsertRowid));
+
+    sendJson(ctx.res, 201, { note: { ...note, is_internal: Boolean(note.is_internal) } });
+  });
+}

@@ -1,0 +1,16 @@
+{
+  "name": "masar-backend",
+  "version": "1.0.0",
+  "description": "REST API backend for Masar (مسار) employee and technical support management app",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "seed": "node src/db/seed.js",
+    "test": "node --test test/api.test.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

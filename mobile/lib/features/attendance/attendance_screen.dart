@@ -1,0 +1,580 @@
+import 'package:material_ui/material_ui.dart';
+import '../../core/models/models.dart';
+import '../../core/services/api_client.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/common_widgets.dart';
+
+class AttendanceScreen extends StatefulWidget {
+  final MasarApiClient api;
+  final Employee currentUser;
+
+  const AttendanceScreen({
+    super.key,
+    required this.api,
+    required this.currentUser,
+  });
+
+  @override
+  State<AttendanceScreen> createState() => _AttendanceScreenState();
+}
+
+class _AttendanceScreenState extends State<AttendanceScreen> {
+  bool _loading = true;
+  bool _acting = false;
+  bool _simulateInside = true;
+  String? _error;
+  GeofenceZone? _zone;
+  Map<String, dynamic>? _myToday;
+  Map<String, dynamic> _summary = {};
+  List<AttendanceRecord> _records = [];
+  List<LeaveRequest> _leaves = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  double get _currentLat {
+    final z = _zone;
+    if (z == null) return 30.0444;
+    return _simulateInside ? z.lat + 0.0003 : z.lat + 0.012;
+  }
+
+  double get _currentLng {
+    final z = _zone;
+    if (z == null) return 31.2357;
+    return _simulateInside ? z.lng + 0.0002 : z.lng + 0.010;
+  }
+
+  int get _distanceToZone {
+    final z = _zone;
+    if (z == null) return 0;
+    return haversineMeters(_currentLat, _currentLng, z.lat, z.lng);
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final att = await widget.api.getAttendance();
+      final leaves = await widget.api.getLeaves();
+      if (!mounted) return;
+      final recs = (att['records'] as List<dynamic>? ?? [])
+          .map((e) => AttendanceRecord.fromJson(e as Map<String, dynamic>))
+          .toList();
+      final rawZone = att['zone'];
+      setState(() {
+        _zone = rawZone == null ? null : GeofenceZone.fromJson(rawZone as Map<String, dynamic>);
+        _myToday = att['myToday'] as Map<String, dynamic>?;
+        _summary = (att['summary'] as Map<String, dynamic>?) ?? {};
+        _records = recs;
+        _leaves = leaves;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _checkIn() async {
+    setState(() => _acting = true);
+    try {
+      final msg = await widget.api.checkIn(lat: _currentLat, lng: _currentLng);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      _load();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(backgroundColor: AppColors.danger, content: Text(e.message)),
+      );
+    } finally {
+      if (mounted) setState(() => _acting = false);
+    }
+  }
+
+  Future<void> _checkOut() async {
+    setState(() => _acting = true);
+    try {
+      final msg = await widget.api.checkOut();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      _load();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _acting = false);
+    }
+  }
+
+  Future<void> _editGeofence() async {
+    final z = _zone;
+    final nameCtrl = TextEditingController(text: z?.name ?? 'المقر الرئيسي');
+    final addrCtrl = TextEditingController(text: z?.address ?? '');
+    final latCtrl = TextEditingController(text: '${z?.lat ?? 30.0444}');
+    final lngCtrl = TextEditingController(text: '${z?.lng ?? 31.2357}');
+    final radCtrl = TextEditingController(text: '${z?.radiusMeters ?? 250}');
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+          left: 16,
+          right: 16,
+          top: 16,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('تحديد نطاق الحضور للشركة (الزون)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 12),
+              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'اسم النطاق / الفرع')),
+              const SizedBox(height: 10),
+              TextField(controller: addrCtrl, decoration: const InputDecoration(labelText: 'العنوان')),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: latCtrl,
+                      textDirection: TextDirection.ltr,
+                      decoration: const InputDecoration(labelText: 'خط العرض Lat'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: lngCtrl,
+                      textDirection: TextDirection.ltr,
+                      decoration: const InputDecoration(labelText: 'خط الطول Lng'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: radCtrl,
+                keyboardType: TextInputType.number,
+                textDirection: TextDirection.ltr,
+                decoration: const InputDecoration(labelText: 'نصف القطر المسموح (بالمتر)'),
+              ),
+              const SizedBox(height: 14),
+              FilledButton(
+                onPressed: () async {
+                  await widget.api.saveGeofence(
+                    name: nameCtrl.text.trim(),
+                    address: addrCtrl.text.trim(),
+                    lat: double.tryParse(latCtrl.text) ?? 30.0444,
+                    lng: double.tryParse(lngCtrl.text) ?? 31.2357,
+                    radiusMeters: int.tryParse(radCtrl.text) ?? 250,
+                  );
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                },
+                child: const Text('حفظ الزون لكل الفريق'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (saved == true) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تحديث زون الحضور بنجاح')));
+      _load();
+    }
+  }
+
+  Future<void> _reviewLeave(int id, String decision) async {
+    try {
+      await widget.api.reviewLeave(id, decision);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(decision == 'approved' ? 'تمت الموافقة' : 'تم الرفض')),
+      );
+      _load();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  Future<void> _openRequestLeave() async {
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _LeaveRequestSheet(api: widget.api),
+    );
+    if (ok == true) _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 2,
+      child: Column(
+        children: [
+          const Material(
+            color: AppColors.surface,
+            child: TabBar(
+              labelColor: AppColors.primary,
+              indicatorColor: AppColors.primary,
+              tabs: [
+                Tab(text: 'الحضور بالزون', icon: Icon(Icons.my_location_rounded, size: 20)),
+                Tab(text: 'الإجازات والأذونات', icon: Icon(Icons.event_available_outlined, size: 20)),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _loading && _records.isEmpty && _leaves.isEmpty
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null && _records.isEmpty
+                    ? ErrorBanner(message: _error!, onRetry: _load)
+                    : TabBarView(children: [_buildAttendanceTab(), _buildLeavesTab()]),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAttendanceTab() {
+    final checkInIso = _myToday?['check_in'] as String?;
+    final checkOutIso = _myToday?['check_out'] as String?;
+    final hasCheckedIn = checkInIso != null;
+    final hasCheckedOut = checkOutIso != null;
+    final dist = _distanceToZone;
+    final inside = _zone == null || dist <= _zone!.radiusMeters;
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.all(14),
+        children: [
+          if (_zone != null)
+            Card(
+              color: inside ? AppColors.successSoft.withValues(alpha: 0.4) : AppColors.dangerSoft.withValues(alpha: 0.45),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          inside ? Icons.verified_user_rounded : Icons.location_off_rounded,
+                          color: inside ? AppColors.success : AppColors.danger,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _zone!.name,
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                          ),
+                        ),
+                        if (widget.currentUser.can('manage_geofence'))
+                          TextButton.icon(
+                            onPressed: _editGeofence,
+                            icon: const Icon(Icons.edit_location_alt_outlined, size: 17),
+                            label: const Text('تعديل الزون'),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'المسافة الحالية: $dist م • النطاق المسموح: ${_zone!.radiusMeters} م',
+                      style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('محاكاة: داخل الزون'),
+                          selected: _simulateInside,
+                          onSelected: (_) => setState(() => _simulateInside = true),
+                        ),
+                        ChoiceChip(
+                          label: const Text('محاكاة: خارج الزون'),
+                          selected: !_simulateInside,
+                          onSelected: (_) => setState(() => _simulateInside = false),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(widget.currentUser.shiftName ?? 'الوردية الصباحية', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                      StatusBadge(
+                        label: inside ? 'داخل النطاق' : 'خارج النطاق',
+                        color: inside ? AppColors.success : AppColors.danger,
+                        backgroundColor: inside ? AppColors.successSoft : AppColors.dangerSoft,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(child: _TimeTile(label: 'الحضور', time: MasarLabels.formatIsoTime(checkInIso))),
+                      const SizedBox(width: 10),
+                      Expanded(child: _TimeTile(label: 'الانصراف', time: MasarLabels.formatIsoTime(checkOutIso))),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (!hasCheckedIn)
+                    FilledButton.icon(
+                      onPressed: _acting ? null : _checkIn,
+                      icon: const Icon(Icons.login_rounded),
+                      label: const Text('تسجيل الحضور داخل الزون'),
+                    )
+                  else if (!hasCheckedOut)
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: AppColors.secondary),
+                      onPressed: _acting ? null : _checkOut,
+                      icon: const Icon(Icons.logout_rounded),
+                      label: const Text('تسجيل الانصراف'),
+                    )
+                  else
+                    const Text(
+                      'تم تسجيل حضورك وانصرافك لهذا اليوم بنجاح.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppColors.success, fontWeight: FontWeight.w600),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(child: _MiniStat(label: 'حاضرون', value: '${_summary['presentCount'] ?? 0}', color: AppColors.success)),
+              const SizedBox(width: 8),
+              Expanded(child: _MiniStat(label: 'متأخرون', value: '${_summary['lateCount'] ?? 0}', color: AppColors.warning)),
+              const SizedBox(width: 8),
+              Expanded(child: _MiniStat(label: 'إجازة', value: '${_summary['leaveCount'] ?? 0}', color: AppColors.purple)),
+            ],
+          ),
+          const SizedBox(height: 14),
+          const SectionHeader(title: 'سجل اليوم'),
+          const SizedBox(height: 8),
+          ..._records.map((r) => Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Card(
+                  child: ListTile(
+                    leading: EmployeeAvatar(name: r.employeeName, hexColor: r.avatarColor),
+                    title: Text(r.employeeName, style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Text(
+                      'حضور: ${MasarLabels.formatIsoTime(r.checkIn)} • ${r.distanceMeters != null ? "داخل الزون (${r.distanceMeters} م)" : ""}',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                    trailing: StatusBadge(
+                      label: MasarLabels.attendanceStatus(r.status),
+                      color: r.status == 'present' ? AppColors.success : AppColors.warning,
+                      backgroundColor: r.status == 'present' ? AppColors.successSoft : AppColors.warningSoft,
+                    ),
+                  ),
+                ),
+              )),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLeavesTab() {
+    return Scaffold(
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: _leaves.isEmpty
+            ? const EmptyState(icon: Icons.event_note_outlined, message: 'لا توجد طلبات إجازة حالياً')
+            : ListView.separated(
+                padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
+                itemCount: _leaves.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 10),
+                itemBuilder: (_, idx) {
+                  final l = _leaves[idx];
+                  final sColor = l.status == 'approved'
+                      ? AppColors.success
+                      : l.status == 'rejected'
+                          ? AppColors.danger
+                          : AppColors.warning;
+                  return Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(l.employeeName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                              StatusBadge(label: MasarLabels.leaveStatus(l.status), color: sColor, backgroundColor: sColor.withValues(alpha: 0.14)),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text('${MasarLabels.leaveType(l.leaveType)} • ${l.startDate} إلى ${l.endDate}', style: const TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+                          const SizedBox(height: 4),
+                          Text(l.reason),
+                          if (widget.currentUser.can('approve_leaves') && l.status == 'pending') ...[
+                            const Divider(height: 18),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: FilledButton(
+                                    style: FilledButton.styleFrom(backgroundColor: AppColors.success),
+                                    onPressed: () => _reviewLeave(l.id, 'approved'),
+                                    child: const Text('موافقة'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: OutlinedButton(
+                                    onPressed: () => _reviewLeave(l.id, 'rejected'),
+                                    child: const Text('رفض', style: TextStyle(color: AppColors.danger)),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _openRequestLeave,
+        backgroundColor: AppColors.primary,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add_rounded),
+        label: const Text('طلب إجازة'),
+      ),
+    );
+  }
+}
+
+class _TimeTile extends StatelessWidget {
+  final String label;
+  final String time;
+  const _TimeTile({required this.label, required this.time});
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(color: AppColors.background, borderRadius: BorderRadius.circular(12)),
+      child: Column(children: [
+        Text(label, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+        const SizedBox(height: 2),
+        Text(time, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+      ]),
+    );
+  }
+}
+
+class _MiniStat extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color color;
+  const _MiniStat({required this.label, required this.value, required this.color});
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Column(children: [
+          Text(value, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: color)),
+          Text(label, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+        ]),
+      ),
+    );
+  }
+}
+
+class _LeaveRequestSheet extends StatefulWidget {
+  final MasarApiClient api;
+  const _LeaveRequestSheet({required this.api});
+  @override
+  State<_LeaveRequestSheet> createState() => _LeaveRequestSheetState();
+}
+
+class _LeaveRequestSheetState extends State<_LeaveRequestSheet> {
+  String _type = 'annual';
+  late final _startCtrl = TextEditingController(text: DateTime.now().toIso8601String().substring(0, 10));
+  late final _endCtrl = TextEditingController(text: DateTime.now().toIso8601String().substring(0, 10));
+  final _reasonCtrl = TextEditingController();
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _startCtrl.dispose();
+    _endCtrl.dispose();
+    _reasonCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom + 16, left: 16, right: 16, top: 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('تقديم طلب إجازة', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: _type,
+            decoration: const InputDecoration(labelText: 'نوع الطلب'),
+            items: ['annual', 'sick', 'emergency', 'permission']
+                .map((t) => DropdownMenuItem(value: t, child: Text(MasarLabels.leaveType(t))))
+                .toList(),
+            onChanged: (v) => setState(() => _type = v ?? 'annual'),
+          ),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(child: TextField(controller: _startCtrl, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'من'))),
+            const SizedBox(width: 8),
+            Expanded(child: TextField(controller: _endCtrl, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'إلى'))),
+          ]),
+          const SizedBox(height: 10),
+          TextField(controller: _reasonCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'السبب')),
+          const SizedBox(height: 14),
+          FilledButton(
+            onPressed: _saving
+                ? null
+                : () async {
+                    if (_reasonCtrl.text.trim().isEmpty) return;
+                    setState(() => _saving = true);
+                    await widget.api.createLeave({
+                      'leave_type': _type,
+                      'start_date': _startCtrl.text.trim(),
+                      'end_date': _endCtrl.text.trim(),
+                      'reason': _reasonCtrl.text.trim(),
+                    });
+                    if (context.mounted) Navigator.pop(context, true);
+                  },
+            child: const Text('إرسال الطلب'),
+          ),
+        ],
+      ),
+    );
+  }
+}
