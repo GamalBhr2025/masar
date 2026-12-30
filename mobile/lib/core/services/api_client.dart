@@ -107,6 +107,71 @@ class MasarApiClient {
     return (token, Employee.fromJson(data['user'] as Map<String, dynamic>));
   }
 
+  Future<List<Map<String, dynamic>>> getPublicDepartments() async {
+    if (_demo != null) {
+      return _demo!.getDepartments().map((d) => {'id': d.id, 'name': d.name}).toList();
+    }
+    try {
+      final data = await _request('GET', '/api/auth/departments-public');
+      return (data['departments'] as List<dynamic>? ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+    } catch (_) {
+      return [
+        {'id': 1, 'name': 'الدعم الفني والصيانة'},
+        {'id': 2, 'name': 'الشبكات والبنية التحتية'},
+        {'id': 3, 'name': 'المشتريات والمخازن'},
+        {'id': 4, 'name': 'الإدارة والتشغيل'},
+        {'id': 5, 'name': 'المحاسبة والمالية'},
+      ];
+    }
+  }
+
+  Future<String> submitRegistrationRequest(Map<String, dynamic> payload) async {
+    if (_demo != null) return _demo!.submitRegistrationRequest(payload);
+    final data = await _request('POST', '/api/auth/register-request', body: payload);
+    return (data['message'] as String?) ?? 'تم إرسال طلب التسجيل بنجاح وهو بانتظار موافقة مدير النظام.';
+  }
+
+  Future<List<RegistrationRequest>> getRegistrationRequests() async {
+    if (_demo != null) return _demo!.getRegistrationRequests();
+    final data = await _request('GET', '/api/registration-requests');
+    return (data['requests'] as List<dynamic>? ?? [])
+        .map((e) => RegistrationRequest.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<String> reviewRegistrationRequest(
+    int id, {
+    required String decision,
+    String role = 'agent',
+    int? departmentId,
+    int? shiftId,
+    Map<String, bool>? permissions,
+    String reviewNote = '',
+  }) async {
+    if (_demo != null) {
+      return _demo!.reviewRegistrationRequest(
+        id,
+        decision: decision,
+        role: role,
+        departmentId: departmentId,
+        shiftId: shiftId,
+        permissions: permissions,
+        reviewNote: reviewNote,
+      );
+    }
+    final data = await _request('POST', '/api/registration-requests/$id/review', body: {
+      'decision': decision,
+      'role': role,
+      'department_id': departmentId,
+      'shift_id': shiftId,
+      'permissions': permissions,
+      'review_note': reviewNote,
+    });
+    return (data['message'] as String?) ?? 'تمت معالجة الطلب';
+  }
+
   Future<DashboardData> getDashboard() async {
     if (_demo != null) return _demo!.getDashboard();
     final data = await _request('GET', '/api/dashboard');
@@ -330,13 +395,43 @@ class MasarApiClient {
     return Ticket.fromJson(data['ticket'] as Map<String, dynamic>);
   }
 
-  Future<Ticket> updateFieldStatus(int id, String fieldStatus, {String rejectionReason = ''}) async {
-    if (_demo != null) return _demo!.updateFieldStatus(id, fieldStatus, rejectionReason: rejectionReason);
-    final data = await _request('POST', '/api/tickets/$id/field-status', body: {
+  Future<Ticket> updateFieldStatus(
+    int id,
+    String fieldStatus, {
+    String rejectionReason = '',
+    double? lat,
+    double? lng,
+    double? accuracyMeters,
+  }) async {
+    if (_demo != null) {
+      return _demo!.updateFieldStatus(
+        id,
+        fieldStatus,
+        rejectionReason: rejectionReason,
+        lat: lat,
+        lng: lng,
+        accuracyMeters: accuracyMeters,
+      );
+    }
+    final body = <String, dynamic>{
       'field_status': fieldStatus,
       'rejection_reason': rejectionReason,
-    });
+    };
+    if (lat != null && lng != null) {
+      body['lat'] = lat;
+      body['lng'] = lng;
+      if (accuracyMeters != null) body['accuracy_meters'] = accuracyMeters;
+    }
+    final data = await _request('POST', '/api/tickets/$id/field-status', body: body);
     return Ticket.fromJson(data['ticket'] as Map<String, dynamic>);
+  }
+
+  Future<List<TaskLocationLog>> getTaskLocationLogs(int ticketId) async {
+    if (_demo != null) return _demo!.getTaskLocationLogs(ticketId);
+    final data = await _request('GET', '/api/tickets/$ticketId/location-logs');
+    return (data['logs'] as List<dynamic>? ?? [])
+        .map((e) => TaskLocationLog.fromJson(e as Map<String, dynamic>))
+        .toList();
   }
 
   Future<Ticket> transferTicket(int id, int toEmployeeId, {String reason = ''}) async {
@@ -397,10 +492,10 @@ class MasarApiClient {
     return _request('GET', '/api/attendance');
   }
 
-  Future<String> checkIn({double? lat, double? lng, String notes = ''}) async {
+  Future<String> checkIn({double? lat, double? lng, String notes = '', String outsideReason = ''}) async {
     if (_demo != null) {
       try {
-        return _demo!.checkIn(lat: lat, lng: lng);
+        return _demo!.checkIn(lat: lat, lng: lng, outsideReason: outsideReason);
       } catch (e) {
         throw ApiException(e.toString().replaceFirst('Exception: ', ''));
       }
@@ -409,8 +504,20 @@ class MasarApiClient {
       'lat': lat,
       'lng': lng,
       'notes': notes,
+      if (outsideReason.trim().isNotEmpty) 'outside_reason': outsideReason.trim(),
     });
     return (data['message'] as String?) ?? 'تم تسجيل الحضور';
+  }
+
+  Future<String> reviewOutsideAttendance(int attendanceId, {required String decision, String reviewNote = ''}) async {
+    if (_demo != null) {
+      return _demo!.reviewOutsideAttendance(attendanceId, decision: decision, reviewNote: reviewNote);
+    }
+    final data = await _request('POST', '/api/attendance/$attendanceId/review-outside', body: {
+      'decision': decision,
+      'review_note': reviewNote,
+    });
+    return (data['message'] as String?) ?? 'تمت المراجعة';
   }
 
   Future<String> checkOut() async {

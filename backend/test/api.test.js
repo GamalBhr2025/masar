@@ -214,7 +214,7 @@ test('internal department requests and transfer between departments', async () =
 test('per-employee permission toggle grants view_map dynamically', async () => {
   const defs = await api('/api/permissions/definitions', { token: adminToken });
   assert.equal(defs.status, 200);
-  assert.equal(defs.data.permissions.length, 11);
+  assert.equal(defs.data.permissions.length, 13);
 
   const updated = await api('/api/employees/3/permissions', {
     method: 'PUT',
@@ -352,4 +352,147 @@ test('accountant inherits view_all_attendance and attendance home_screen from de
   });
   assert.equal(deptUpdate.status, 200);
   assert.equal(deptUpdate.data.department.settings.approve_leaves, true);
+});
+
+test('v2.7.0: inline subtasks, optional client coords, GPS transition logs, and report_stage', async () => {
+  const created = await api('/api/tickets', {
+    method: 'POST',
+    token: supervisorToken,
+    body: {
+      title: 'مهمة جماعية مع نقاط انتقال GPS',
+      description: 'اختبار المهام الفرعية أثناء الإنشاء وتتبع نقاط الحركة',
+      requester_name: 'شركة الدلتا',
+      client_lat: 30.055,
+      client_lng: 31.238,
+      assignee_id: 3,
+      assistant_ids: [5],
+      subtasks: [
+        { assignee_id: 3, title: 'فحص الشبكة', items: ['كابل رئيسي', 'راوتر'] },
+        { assignee_id: 5, title: 'فحص الطاقة', items: ['UPS'] },
+      ],
+    },
+  });
+  assert.equal(created.status, 201);
+  const tid = created.data.ticket.id;
+
+  // Transition checkpoints record GPS logs
+  const s1 = await api(`/api/tickets/${tid}/field-status`, {
+    method: 'POST',
+    token: agentToken,
+    body: { field_status: 'started_trip', lat: 30.0444, lng: 31.2357 },
+  });
+  assert.equal(s1.status, 200);
+
+  const s2 = await api(`/api/tickets/${tid}/field-status`, {
+    method: 'POST',
+    token: agentToken,
+    body: { field_status: 'arrived', lat: 30.0551, lng: 31.2381 },
+  });
+  assert.equal(s2.status, 200);
+
+  // Mid-work report
+  const r1 = await api(`/api/tickets/${tid}/reports`, {
+    method: 'POST',
+    token: agentToken,
+    body: { summary: 'جارٍ الفحص الأولي', report_stage: 'in_progress' },
+  });
+  assert.equal(r1.status, 201);
+  assert.equal(r1.data.report.report_stage, 'in_progress');
+
+  const detail = await api(`/api/tickets/${tid}`, { token: supervisorToken });
+  assert.equal(detail.status, 200);
+  assert.equal(detail.data.subtasks.length, 2);
+  assert.equal(detail.data.location_logs.length, 2);
+  assert.ok(detail.data.location_logs[1].distance_to_client_meters < 50);
+
+  // Agent without view_task_routes cannot read location logs endpoint
+  const deniedLogs = await api(`/api/tickets/${tid}/location-logs`, { token: agentToken });
+  assert.equal(deniedLogs.status, 403);
+});
+
+test('v2.7.0: outside-zone attendance request with reason and admin/accountant review', async () => {
+  const nourLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'nour@masar.local', password: 'Masar@2026' },
+  });
+  assert.equal(nourLogin.status, 200);
+  const nourToken = nourLogin.data.token;
+
+  const outsideReq = await api('/api/attendance/check-in', {
+    method: 'POST',
+    token: nourToken,
+    body: { lat: 30.09, lng: 31.29, outside_reason: 'زيارة عميل صباحية طارئة' },
+  });
+  assert.equal(outsideReq.status, 201);
+  assert.equal(outsideReq.data.record.status, 'pending_approval');
+  assert.equal(outsideReq.data.record.approval_status, 'pending');
+  const attId = outsideReq.data.record.id;
+
+  const attList = await api('/api/attendance', { token: supervisorToken });
+  assert.ok(attList.data.outsidePending.some((r) => r.id === attId));
+
+  // Reject and mark absent
+  const rej = await api(`/api/attendance/${attId}/review-outside`, {
+    method: 'POST',
+    token: supervisorToken,
+    body: { decision: 'reject', review_note: 'لم يتم التنسيق المسبق' },
+  });
+  assert.equal(rej.status, 200);
+  assert.equal(rej.data.record.status, 'absent');
+  assert.equal(rej.data.record.approval_status, 'rejected');
+});
+
+test('v2.7.0: new user registration request requires admin approval', async () => {
+  const reg = await api('/api/auth/register-request', {
+    method: 'POST',
+    body: {
+      full_name: 'كريم عبدالله',
+      email: 'kareem@masar.local',
+      phone: '01005556677',
+      password: 'Password@123',
+      job_title: 'فني صيانة ميداني',
+      requested_department_id: 1,
+    },
+  });
+  assert.equal(reg.status, 201);
+  const reqId = reg.data.request.id;
+
+  // Cannot log in before admin approval
+  const blockedLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'kareem@masar.local', password: 'Password@123' },
+  });
+  assert.equal(blockedLogin.status, 403);
+
+  // Supervisor cannot review registration requests (admin only)
+  const deniedReview = await api(`/api/registration-requests/${reqId}/review`, {
+    method: 'POST',
+    token: supervisorToken,
+    body: { decision: 'approve' },
+  });
+  assert.equal(deniedReview.status, 403);
+
+  // Admin approves with department/role/permissions
+  const approved = await api(`/api/registration-requests/${reqId}/review`, {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      decision: 'approve',
+      role: 'agent',
+      department_id: 1,
+      shift_id: 1,
+      permissions: { view_task_routes: true },
+    },
+  });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.data.status, 'approved');
+  assert.equal(approved.data.employee.permissions.view_task_routes, true);
+
+  // Now new user can log in!
+  const okLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'kareem@masar.local', password: 'Password@123' },
+  });
+  assert.equal(okLogin.status, 200);
+  assert.equal(okLogin.data.user.email, 'kareem@masar.local');
 });

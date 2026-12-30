@@ -8,6 +8,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('مسار'), findsOneWidget);
+    expect(find.text('مستخدم جديد؟ طلب تسجيل حساب (بموافقة الإدارة)'), findsOneWidget);
     expect(Directionality.of(tester.element(find.text('مسار'))), TextDirection.rtl);
 
     await tester.ensureVisible(find.text('تجربة سريعة بدون خادم (بيانات تجريبية)'));
@@ -27,7 +28,13 @@ void main() {
 
     await tester.tap(find.text('المزيد'));
     await tester.pumpAndSettle();
+    expect(find.text('طلبات تسجيل الحسابات الجديدة'), findsOneWidget);
     expect(find.text('إعدادات واجهة البرنامج'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('إدارة صلاحيات الموظفين'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('إدارة صلاحيات الموظفين'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('دليل الموظفين'),

@@ -103,16 +103,35 @@ export function registerAttendanceRoutes(router) {
       `)
       .all(ctx.user.id);
 
+    const canReviewOutside = hasPermission(ctx.user, 'approve_outside_attendance');
+    const outsidePending = canReviewOutside
+      ? ctx.db
+          .prepare(`
+            SELECT a.*, e.full_name AS employee_name, e.job_title, e.avatar_color,
+                   d.name AS department_name, s.name AS shift_name,
+                   s.start_time AS shift_start_time, s.end_time AS shift_end_time
+            FROM attendance a
+            JOIN employees e ON e.id = a.employee_id
+            LEFT JOIN departments d ON d.id = e.department_id
+            LEFT JOIN shifts s ON s.id = e.shift_id
+            WHERE a.approval_status = 'pending' AND a.within_zone = 0
+            ORDER BY a.check_in DESC
+          `)
+          .all()
+      : [];
+
     sendJson(ctx.res, 200, {
       date: workDate,
       zone: zone || null,
       myToday: todayMine || null,
       myHistory,
+      outsidePending,
       summary: {
         totalLogged: summary.total_logged || 0,
         presentCount: summary.present_count || 0,
         lateCount: summary.late_count || 0,
         leaveCount: summary.leave_count || 0,
+        pendingOutsideCount: outsidePending.length,
       },
       records,
     });
@@ -155,6 +174,7 @@ export function registerAttendanceRoutes(router) {
     let withinZone = 1;
     let checkInLat = null;
     let checkInLng = null;
+    const outsideReason = String(body.outside_reason || '').trim();
 
     if (zone) {
       if (body.lat === undefined || body.lng === undefined) {
@@ -167,10 +187,10 @@ export function registerAttendanceRoutes(router) {
       }
       distanceMeters = haversineMeters(checkInLat, checkInLng, zone.lat, zone.lng);
       withinZone = distanceMeters <= zone.radius_meters ? 1 : 0;
-      if (!withinZone) {
+      if (!withinZone && !outsideReason) {
         throw new HttpError(
           403,
-          `أنت خارج نطاق الشركة المحدد (${zone.name}). المسافة الحالية: ${distanceMeters} م والمسموح: ${zone.radius_meters} م`,
+          `أنت خارج نطاق الشركة المحدد (${zone.name}). المسافة الحالية: ${distanceMeters} م والمسموح: ${zone.radius_meters} م. يمكنك إرسال طلب حضور استثنائي بكتابة السبب.`,
           { distance_meters: distanceMeters, radius_meters: zone.radius_meters }
         );
       }
@@ -178,7 +198,12 @@ export function registerAttendanceRoutes(router) {
 
     const now = new Date();
     let status = 'present';
-    if (ctx.user.shift_start_time) {
+    let approvalStatus = 'approved';
+
+    if (!withinZone) {
+      status = 'pending_approval';
+      approvalStatus = 'pending';
+    } else if (ctx.user.shift_start_time) {
       const [sh, sm] = ctx.user.shift_start_time.split(':').map(Number);
       const shiftStart = new Date(now);
       shiftStart.setUTCHours(sh, sm, 0, 0);
@@ -193,24 +218,28 @@ export function registerAttendanceRoutes(router) {
         .prepare(`
           UPDATE attendance
           SET check_in = ?, status = ?, check_in_lat = ?, check_in_lng = ?,
-              distance_meters = ?, within_zone = ?, zone_name = ?, notes = ?
+              distance_meters = ?, within_zone = ?, zone_name = ?,
+              approval_status = ?, outside_reason = ?, notes = ?
           WHERE id = ?
         `)
         .run(
           now.toISOString(), status, checkInLat, checkInLng,
-          distanceMeters, withinZone, zone?.name || '', String(body.notes || '').trim(), existing.id
+          distanceMeters, withinZone, zone?.name || '',
+          approvalStatus, outsideReason, String(body.notes || '').trim(), existing.id
         );
     } else {
       ctx.db
         .prepare(`
           INSERT INTO attendance
             (employee_id, work_date, check_in, status, work_minutes,
-             check_in_lat, check_in_lng, distance_meters, within_zone, zone_name, notes)
-          VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+             check_in_lat, check_in_lng, distance_meters, within_zone, zone_name,
+             approval_status, outside_reason, notes)
+          VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
         .run(
           ctx.user.id, today, now.toISOString(), status,
-          checkInLat, checkInLng, distanceMeters, withinZone, zone?.name || '', String(body.notes || '').trim()
+          checkInLat, checkInLng, distanceMeters, withinZone, zone?.name || '',
+          approvalStatus, outsideReason, String(body.notes || '').trim()
         );
     }
 
@@ -218,11 +247,125 @@ export function registerAttendanceRoutes(router) {
       .prepare('SELECT * FROM attendance WHERE employee_id = ? AND work_date = ?')
       .get(ctx.user.id, today);
 
+    if (!withinZone) {
+      const candidates = ctx.db
+        .prepare(`
+          SELECT e.id, e.role, e.permissions_json, d.settings_json AS department_settings_json
+          FROM employees e
+          LEFT JOIN departments d ON d.id = e.department_id
+          WHERE e.id != ? AND e.status != 'inactive'
+        `)
+        .all(ctx.user.id);
+
+      for (const c of candidates) {
+        let canApprove = c.role === 'admin' || c.role === 'supervisor';
+        if (!canApprove) {
+          try {
+            const p = c.permissions_json ? JSON.parse(c.permissions_json) : {};
+            const ds = c.department_settings_json ? JSON.parse(c.department_settings_json) : {};
+            canApprove = p.approve_outside_attendance === true || ds.approve_outside_attendance === true;
+          } catch {
+            canApprove = false;
+          }
+        }
+        if (canApprove) {
+          createNotification(ctx.db, {
+            employeeId: c.id,
+            title: `طلب حضور خارج النطاق — ${ctx.user.full_name}`,
+            body: `المسافة: ${distanceMeters} م • السبب: ${outsideReason}`,
+            kind: 'attendance',
+            referenceId: record.id,
+          });
+        }
+      }
+    }
+
     sendJson(ctx.res, 201, {
       record,
-      message: status === 'late'
-        ? `تم تسجيل الحضور (متأخر) داخل النطاق — ${distanceMeters ?? 0} م`
-        : `تم تسجيل الحضور داخل نطاق الشركة بنجاح — ${distanceMeters ?? 0} م`,
+      message: !withinZone
+        ? `تم إرسال طلب الحضور خارج النطاق للمراجعة (${distanceMeters} م) وسيتم إشعار الإدارة والمحاسب.`
+        : status === 'late'
+          ? `تم تسجيل الحضور (متأخر) داخل النطاق — ${distanceMeters ?? 0} م`
+          : `تم تسجيل الحضور داخل نطاق الشركة بنجاح — ${distanceMeters ?? 0} م`,
+    });
+  });
+
+  router.post('/api/attendance/:id/review-outside', requireAuth, requirePermission('approve_outside_attendance'), async (ctx) => {
+    const id = Number(ctx.params.id);
+    const existing = ctx.db
+      .prepare(`
+        SELECT a.*, s.start_time AS shift_start_time, s.grace_minutes AS shift_grace_minutes
+        FROM attendance a
+        JOIN employees e ON e.id = a.employee_id
+        LEFT JOIN shifts s ON s.id = e.shift_id
+        WHERE a.id = ?
+      `)
+      .get(id);
+    if (!existing) throw new HttpError(404, 'سجل الحضور غير موجود');
+    if (existing.approval_status !== 'pending') {
+      throw new HttpError(409, 'تمت مراجعة هذا الطلب مسبقاً');
+    }
+
+    const body = await readJsonBody(ctx.req);
+    requireFields(body, ['decision']);
+    const decision = String(body.decision);
+    if (!['approve', 'reject'].includes(decision)) {
+      throw new HttpError(400, 'قرار المراجعة غير صالح');
+    }
+    const reviewNote = String(body.review_note || '').trim();
+    const now = nowIso();
+
+    let nextStatus = 'absent';
+    let nextApproval = 'rejected';
+    if (decision === 'approve') {
+      nextApproval = 'approved';
+      nextStatus = 'present';
+      if (existing.shift_start_time && existing.check_in) {
+        const ci = new Date(existing.check_in);
+        const [sh, sm] = existing.shift_start_time.split(':').map(Number);
+        const shiftStart = new Date(ci);
+        shiftStart.setUTCHours(sh, sm, 0, 0);
+        const graceMs = (existing.shift_grace_minutes || 15) * 60_000;
+        if (ci.getTime() > shiftStart.getTime() + graceMs) {
+          nextStatus = 'late';
+        }
+      }
+    }
+
+    ctx.db
+      .prepare(`
+        UPDATE attendance
+        SET status = ?, approval_status = ?, reviewed_by = ?, review_note = ?, reviewed_at = ?
+        WHERE id = ?
+      `)
+      .run(nextStatus, nextApproval, ctx.user.id, reviewNote, now, id);
+
+    createNotification(ctx.db, {
+      employeeId: existing.employee_id,
+      title: decision === 'approve'
+        ? 'تم اعتماد حضورك خارج النطاق'
+        : 'تم رفض طلب الحضور خارج النطاق (تسجيل غياب)',
+      body: reviewNote || (decision === 'approve' ? 'تم احتساب وقت حضورك الحقيقي.' : 'تم احتساب اليوم غياباً بقرار الإدارة.'),
+      kind: 'attendance',
+      referenceId: id,
+    });
+
+    const updated = ctx.db
+      .prepare(`
+        SELECT a.*, e.full_name AS employee_name, e.job_title, e.avatar_color,
+               r.full_name AS reviewer_name
+        FROM attendance a
+        JOIN employees e ON e.id = a.employee_id
+        LEFT JOIN employees r ON r.id = a.reviewed_by
+        WHERE a.id = ?
+      `)
+      .get(id);
+
+    sendJson(ctx.res, 200, {
+      record: updated,
+      message: decision === 'approve'
+        ? 'تمت الموافقة واعتماد وقت الحضور الحقيقي'
+        : 'تم الرفض وتسجيل اليوم كغياب',
     });
   });
 

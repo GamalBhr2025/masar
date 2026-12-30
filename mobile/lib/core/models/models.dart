@@ -65,7 +65,9 @@ class PermissionDefinition {
 class DepartmentSettings {
   final String homeScreen;
   final bool viewAllAttendance;
+  final bool approveOutsideAttendance;
   final bool viewMap;
+  final bool viewTaskRoutes;
   final bool manageTasks;
   final bool viewEvaluations;
   final bool manageInternalRequests;
@@ -76,7 +78,9 @@ class DepartmentSettings {
   const DepartmentSettings({
     this.homeScreen = 'default',
     this.viewAllAttendance = false,
+    this.approveOutsideAttendance = false,
     this.viewMap = false,
+    this.viewTaskRoutes = false,
     this.manageTasks = false,
     this.viewEvaluations = false,
     this.manageInternalRequests = false,
@@ -90,7 +94,9 @@ class DepartmentSettings {
     return DepartmentSettings(
       homeScreen: (j['home_screen'] ?? 'default') as String,
       viewAllAttendance: j['view_all_attendance'] == true,
+      approveOutsideAttendance: j['approve_outside_attendance'] == true,
       viewMap: j['view_map'] == true,
+      viewTaskRoutes: j['view_task_routes'] == true,
       manageTasks: j['manage_tasks'] == true,
       viewEvaluations: j['view_evaluations'] == true,
       manageInternalRequests: j['manage_internal_requests'] == true,
@@ -103,7 +109,9 @@ class DepartmentSettings {
   Map<String, dynamic> toMap() => {
         'home_screen': homeScreen,
         'view_all_attendance': viewAllAttendance,
+        'approve_outside_attendance': approveOutsideAttendance,
         'view_map': viewMap,
+        'view_task_routes': viewTaskRoutes,
         'manage_tasks': manageTasks,
         'view_evaluations': viewEvaluations,
         'manage_internal_requests': manageInternalRequests,
@@ -115,7 +123,9 @@ class DepartmentSettings {
   DepartmentSettings copyWith({
     String? homeScreen,
     bool? viewAllAttendance,
+    bool? approveOutsideAttendance,
     bool? viewMap,
+    bool? viewTaskRoutes,
     bool? manageTasks,
     bool? viewEvaluations,
     bool? manageInternalRequests,
@@ -126,7 +136,9 @@ class DepartmentSettings {
       DepartmentSettings(
         homeScreen: homeScreen ?? this.homeScreen,
         viewAllAttendance: viewAllAttendance ?? this.viewAllAttendance,
+        approveOutsideAttendance: approveOutsideAttendance ?? this.approveOutsideAttendance,
         viewMap: viewMap ?? this.viewMap,
+        viewTaskRoutes: viewTaskRoutes ?? this.viewTaskRoutes,
         manageTasks: manageTasks ?? this.manageTasks,
         viewEvaluations: viewEvaluations ?? this.viewEvaluations,
         manageInternalRequests: manageInternalRequests ?? this.manageInternalRequests,
@@ -352,6 +364,8 @@ class TransferEntry {
 class TaskReport {
   final int id;
   final int ticketId;
+  final int? authorId;
+  final String reportStage; // 'in_progress' | 'final'
   final String authorName;
   final String authorColor;
   final String summary;
@@ -364,6 +378,8 @@ class TaskReport {
   const TaskReport({
     required this.id,
     required this.ticketId,
+    this.authorId,
+    this.reportStage = 'final',
     required this.authorName,
     required this.authorColor,
     required this.summary,
@@ -374,9 +390,13 @@ class TaskReport {
     required this.createdAt,
   });
 
+  bool get isInProgress => reportStage == 'in_progress';
+
   factory TaskReport.fromJson(Map<String, dynamic> j) => TaskReport(
         id: j['id'] as int,
         ticketId: j['ticket_id'] as int,
+        authorId: j['author_id'] as int?,
+        reportStage: (j['report_stage'] ?? 'final') as String,
         authorName: (j['author_name'] ?? 'فني') as String,
         authorColor: (j['author_color'] ?? '#0F766E') as String,
         summary: (j['summary'] ?? '') as String,
@@ -384,6 +404,93 @@ class TaskReport {
         recommendations: (j['recommendations'] ?? '') as String,
         durationMinutes: (j['duration_minutes'] ?? 0) as int,
         clientStatus: (j['client_status'] ?? 'مكتمل') as String,
+        createdAt: (j['created_at'] ?? '') as String,
+      );
+}
+
+class TaskLocationLog {
+  final int id;
+  final int ticketId;
+  final int employeeId;
+  final String employeeName;
+  final String employeeColor;
+  final String eventType;
+  final double lat;
+  final double lng;
+  final double? accuracyMeters;
+  final int? distanceToClientMeters;
+  final String recordedAt;
+
+  const TaskLocationLog({
+    required this.id,
+    required this.ticketId,
+    required this.employeeId,
+    required this.employeeName,
+    required this.employeeColor,
+    required this.eventType,
+    required this.lat,
+    required this.lng,
+    this.accuracyMeters,
+    this.distanceToClientMeters,
+    required this.recordedAt,
+  });
+
+  factory TaskLocationLog.fromJson(Map<String, dynamic> j) => TaskLocationLog(
+        id: (j['id'] ?? 0) as int,
+        ticketId: (j['ticket_id'] ?? 0) as int,
+        employeeId: (j['employee_id'] ?? 0) as int,
+        employeeName: (j['employee_name'] ?? 'فني') as String,
+        employeeColor: (j['employee_color'] ?? '#0F766E') as String,
+        eventType: (j['event_type'] ?? 'arrived') as String,
+        lat: (j['lat'] as num).toDouble(),
+        lng: (j['lng'] as num).toDouble(),
+        accuracyMeters: (j['accuracy_meters'] as num?)?.toDouble(),
+        distanceToClientMeters: j['distance_to_client_meters'] as int?,
+        recordedAt: (j['recorded_at'] ?? '') as String,
+      );
+}
+
+class RegistrationRequest {
+  final int id;
+  final String fullName;
+  final String email;
+  final String phone;
+  final String jobTitle;
+  final int? requestedDepartmentId;
+  final String? requestedDepartmentName;
+  final String note;
+  final String status;
+  final String? reviewerName;
+  final String reviewNote;
+  final String createdAt;
+
+  const RegistrationRequest({
+    required this.id,
+    required this.fullName,
+    required this.email,
+    required this.phone,
+    required this.jobTitle,
+    this.requestedDepartmentId,
+    this.requestedDepartmentName,
+    required this.note,
+    required this.status,
+    this.reviewerName,
+    this.reviewNote = '',
+    required this.createdAt,
+  });
+
+  factory RegistrationRequest.fromJson(Map<String, dynamic> j) => RegistrationRequest(
+        id: (j['id'] ?? 0) as int,
+        fullName: (j['full_name'] ?? '') as String,
+        email: (j['email'] ?? '') as String,
+        phone: (j['phone'] ?? '') as String,
+        jobTitle: (j['job_title'] ?? '') as String,
+        requestedDepartmentId: j['requested_department_id'] as int?,
+        requestedDepartmentName: j['requested_department_name'] as String?,
+        note: (j['note'] ?? '') as String,
+        status: (j['status'] ?? 'pending') as String,
+        reviewerName: j['reviewer_name'] as String?,
+        reviewNote: (j['review_note'] ?? '') as String,
         createdAt: (j['created_at'] ?? '') as String,
       );
 }
@@ -629,9 +736,14 @@ class AttendanceRecord {
   final String? checkOut;
   final String status;
   final int workMinutes;
+  final double? checkInLat;
+  final double? checkInLng;
   final int? distanceMeters;
   final bool withinZone;
   final String zoneName;
+  final String approvalStatus;
+  final String outsideReason;
+  final String reviewNote;
   final String notes;
 
   const AttendanceRecord({
@@ -645,9 +757,14 @@ class AttendanceRecord {
     this.checkOut,
     required this.status,
     required this.workMinutes,
+    this.checkInLat,
+    this.checkInLng,
     this.distanceMeters,
     this.withinZone = true,
     this.zoneName = '',
+    this.approvalStatus = 'approved',
+    this.outsideReason = '',
+    this.reviewNote = '',
     required this.notes,
   });
 
@@ -662,9 +779,14 @@ class AttendanceRecord {
         checkOut: j['check_out'] as String?,
         status: (j['status'] ?? 'present') as String,
         workMinutes: (j['work_minutes'] ?? 0) as int,
+        checkInLat: (j['check_in_lat'] as num?)?.toDouble(),
+        checkInLng: (j['check_in_lng'] as num?)?.toDouble(),
         distanceMeters: j['distance_meters'] as int?,
         withinZone: j['within_zone'] == 1 || j['within_zone'] == true,
         zoneName: (j['zone_name'] ?? '') as String,
+        approvalStatus: (j['approval_status'] ?? 'approved') as String,
+        outsideReason: (j['outside_reason'] ?? '') as String,
+        reviewNote: (j['review_note'] ?? '') as String,
         notes: (j['notes'] ?? '') as String,
       );
 }

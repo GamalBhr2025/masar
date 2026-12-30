@@ -1,8 +1,10 @@
+import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/models/models.dart';
 import '../../core/services/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../../core/widgets/map_location_picker.dart';
 import 'ticket_detail_screen.dart';
 
 class TicketsScreen extends StatefulWidget {
@@ -289,7 +291,15 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
   String _category = 'دعم تقني';
   String _priority = 'medium';
   final List<int> _selectedTechIds = [];
+  final Map<int, TextEditingController> _subTitleCtrls = {};
+  final Map<int, TextEditingController> _subItemsCtrls = {};
+  LatLng? _pickedLocation;
   bool _saving = false;
+
+  TextEditingController _titleCtrlFor(int id) =>
+      _subTitleCtrls.putIfAbsent(id, () => TextEditingController());
+  TextEditingController _itemsCtrlFor(int id) =>
+      _subItemsCtrls.putIfAbsent(id, () => TextEditingController());
 
   @override
   void dispose() {
@@ -297,7 +307,20 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
     _descCtrl.dispose();
     _requesterCtrl.dispose();
     _addressCtrl.dispose();
+    for (final c in _subTitleCtrls.values) {
+      c.dispose();
+    }
+    for (final c in _subItemsCtrls.values) {
+      c.dispose();
+    }
     super.dispose();
+  }
+
+  Future<void> _pickOnMap() async {
+    final res = await showMapLocationPicker(context, initialPoint: _pickedLocation);
+    if (res != null && mounted) {
+      setState(() => _pickedLocation = res);
+    }
   }
 
   Future<void> _submit() async {
@@ -306,15 +329,33 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
     try {
       final primaryId = _selectedTechIds.isNotEmpty ? _selectedTechIds.first : null;
       final assistantIds = _selectedTechIds.length > 1 ? _selectedTechIds.sublist(1) : <int>[];
+      final subtasks = <Map<String, dynamic>>[];
+      for (final techId in _selectedTechIds) {
+        final t = _subTitleCtrls[techId]?.text.trim() ?? '';
+        if (t.isEmpty) continue;
+        final items = (_subItemsCtrls[techId]?.text ?? '')
+            .split('\n')
+            .map((l) => l.trim())
+            .where((l) => l.isNotEmpty)
+            .toList();
+        subtasks.add({
+          'assignee_id': techId,
+          'title': t,
+          'items': items,
+        });
+      }
       await widget.api.createTicket({
         'title': _titleCtrl.text.trim(),
         'description': _descCtrl.text.trim(),
         'requester_name': _requesterCtrl.text.trim(),
         'client_address': _addressCtrl.text.trim(),
+        'client_lat': _pickedLocation?.latitude,
+        'client_lng': _pickedLocation?.longitude,
         'category': _category,
         'priority': _priority,
         'assignee_id': primaryId,
         'assistant_ids': assistantIds,
+        if (subtasks.isNotEmpty) 'subtasks': subtasks,
       });
       if (!mounted) return;
       Navigator.of(context).pop(true);
@@ -367,6 +408,29 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
               TextFormField(
                 controller: _addressCtrl,
                 decoration: const InputDecoration(labelText: 'عنوان الموقع / الفرع (اختياري)'),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _pickOnMap,
+                    icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+                    label: Text(
+                      _pickedLocation == null
+                          ? 'اختيار الموقع من الخريطة (اختياري)'
+                          : 'تم تحديد الموقع (${_pickedLocation!.latitude.toStringAsFixed(4)}, ${_pickedLocation!.longitude.toStringAsFixed(4)})',
+                    ),
+                  ),
+                  if (_pickedLocation != null)
+                    TextButton.icon(
+                      onPressed: () => setState(() => _pickedLocation = null),
+                      icon: const Icon(Icons.close_rounded, size: 16, color: AppColors.danger),
+                      label: const Text('إزالة', style: TextStyle(color: AppColors.danger)),
+                    ),
+                ],
               ),
               const SizedBox(height: 10),
               Row(
@@ -443,6 +507,53 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
                     );
                   }).toList(),
                 ),
+                if (_selectedTechIds.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'مهام كل فني (اختياري — تُضاف مباشرةً مع المهمة)',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                  ),
+                  const SizedBox(height: 6),
+                  ..._selectedTechIds.map((techId) {
+                    final emp = selectableEmps.where((e) => e.id == techId).firstOrNull;
+                    if (emp == null) return const SizedBox.shrink();
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                EmployeeAvatar(name: emp.fullName, hexColor: emp.avatarColor, radius: 11),
+                                const SizedBox(width: 6),
+                                Text(emp.fullName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            TextField(
+                              controller: _titleCtrlFor(emp.id),
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                labelText: 'عنوان المهمة الخاصة به',
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            TextField(
+                              controller: _itemsCtrlFor(emp.id),
+                              maxLines: 2,
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                labelText: 'نقاط الفحص (كل نقطة في سطر)',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+                ],
               ],
               const SizedBox(height: 14),
               FilledButton(

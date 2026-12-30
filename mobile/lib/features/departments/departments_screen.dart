@@ -137,6 +137,12 @@ class _DepartmentsScreenState extends State<DepartmentsScreen> {
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
+                  title: const Text('مراجعة والموافقة/الرفض على الحضور خارج النطاق'),
+                  value: draft.approveOutsideAttendance,
+                  onChanged: (v) => setS(() => draft = draft.copyWith(approveOutsideAttendance: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
                   title: const Text('إظهار تبويب الإجازات والأذونات'),
                   value: draft.showLeaves,
                   onChanged: (v) => setS(() => draft = draft.copyWith(showLeaves: v)),
@@ -152,6 +158,12 @@ class _DepartmentsScreenState extends State<DepartmentsScreen> {
                   title: const Text('عرض خريطة تحركات الفنيين'),
                   value: draft.viewMap,
                   onChanged: (v) => setS(() => draft = draft.copyWith(viewMap: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('الاطلاع على سجل نقاط ومسار تحركات الفنيين'),
+                  value: draft.viewTaskRoutes,
+                  onChanged: (v) => setS(() => draft = draft.copyWith(viewTaskRoutes: v)),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,

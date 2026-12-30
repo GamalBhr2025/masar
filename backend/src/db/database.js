@@ -130,12 +130,41 @@ export function migrate(db) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
       author_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      report_stage TEXT NOT NULL DEFAULT 'final',
       summary TEXT NOT NULL,
       parts_used TEXT DEFAULT '',
       recommendations TEXT DEFAULT '',
       duration_minutes INTEGER NOT NULL DEFAULT 0,
       client_status TEXT NOT NULL DEFAULT 'completed',
       created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS task_location_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+      employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+      event_type TEXT NOT NULL,
+      lat REAL NOT NULL,
+      lng REAL NOT NULL,
+      accuracy_meters REAL,
+      distance_to_client_meters INTEGER,
+      recorded_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS registration_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      full_name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      phone TEXT DEFAULT '',
+      password_hash TEXT NOT NULL,
+      job_title TEXT DEFAULT '',
+      requested_department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+      note TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+      reviewed_by INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      review_note TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      reviewed_at TEXT
     );
 
     CREATE TABLE IF NOT EXISTS task_rejections (
@@ -164,13 +193,18 @@ export function migrate(db) {
       work_date TEXT NOT NULL,
       check_in TEXT,
       check_out TEXT,
-      status TEXT NOT NULL DEFAULT 'present' CHECK (status IN ('present', 'late', 'absent', 'leave')),
+      status TEXT NOT NULL DEFAULT 'present' CHECK (status IN ('present', 'late', 'absent', 'leave', 'pending_approval')),
       work_minutes INTEGER NOT NULL DEFAULT 0,
       check_in_lat REAL,
       check_in_lng REAL,
       distance_meters INTEGER,
       within_zone INTEGER NOT NULL DEFAULT 1,
       zone_name TEXT DEFAULT '',
+      approval_status TEXT NOT NULL DEFAULT 'approved',
+      outside_reason TEXT DEFAULT '',
+      reviewed_by INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      review_note TEXT DEFAULT '',
+      reviewed_at TEXT,
       notes TEXT DEFAULT '',
       UNIQUE(employee_id, work_date)
     );
@@ -218,7 +252,7 @@ export function migrate(db) {
     );
   `);
 
-  // Safe column upgrades for pre-existing v1 SQLite databases
+  // Safe column upgrades for pre-existing v1/v2 SQLite databases
   ensureColumn(db, 'departments', 'manager_id', 'INTEGER');
   ensureColumn(db, 'departments', 'settings_json', "TEXT DEFAULT '{}'");
   ensureColumn(db, 'employees', 'current_lat', 'REAL');
@@ -239,11 +273,17 @@ export function migrate(db) {
   ensureColumn(db, 'tickets', 'work_started_at', 'TEXT');
   ensureColumn(db, 'tickets', 'completed_at', 'TEXT');
   ensureColumn(db, 'tickets', 'departed_at', 'TEXT');
+  ensureColumn(db, 'task_reports', 'report_stage', "TEXT NOT NULL DEFAULT 'final'");
   ensureColumn(db, 'attendance', 'check_in_lat', 'REAL');
   ensureColumn(db, 'attendance', 'check_in_lng', 'REAL');
   ensureColumn(db, 'attendance', 'distance_meters', 'INTEGER');
   ensureColumn(db, 'attendance', 'within_zone', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn(db, 'attendance', 'zone_name', "TEXT DEFAULT ''");
+  ensureColumn(db, 'attendance', 'approval_status', "TEXT NOT NULL DEFAULT 'approved'");
+  ensureColumn(db, 'attendance', 'outside_reason', "TEXT DEFAULT ''");
+  ensureColumn(db, 'attendance', 'reviewed_by', 'INTEGER');
+  ensureColumn(db, 'attendance', 'review_note', "TEXT DEFAULT ''");
+  ensureColumn(db, 'attendance', 'reviewed_at', 'TEXT');
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_employees_dept ON employees(department_id);
@@ -251,6 +291,8 @@ export function migrate(db) {
     CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
     CREATE INDEX IF NOT EXISTS idx_tickets_field_status ON tickets(field_status);
     CREATE INDEX IF NOT EXISTS idx_tickets_assignee ON tickets(assignee_id);
+    CREATE INDEX IF NOT EXISTS idx_task_loc_ticket ON task_location_logs(ticket_id);
+    CREATE INDEX IF NOT EXISTS idx_reg_req_status ON registration_requests(status);
     CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance(work_date);
     CREATE INDEX IF NOT EXISTS idx_leave_status ON leave_requests(status);
     CREATE INDEX IF NOT EXISTS idx_internal_req_status ON internal_requests(status);

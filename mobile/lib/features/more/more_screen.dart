@@ -8,6 +8,7 @@ import '../employees/employees_screen.dart';
 import '../evaluations/evaluations_screen.dart';
 import '../notifications/notifications_screen.dart';
 import '../permissions/permissions_screen.dart';
+import '../auth/registration_requests_screen.dart';
 import '../settings/ui_settings_screen.dart';
 
 class MoreScreen extends StatelessWidget {
@@ -75,6 +76,16 @@ class MoreScreen extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         if (isAdmin) ...[
+          _MenuCard(
+            icon: Icons.person_add_alt_1_outlined,
+            color: AppColors.warning,
+            title: 'طلبات تسجيل الحسابات الجديدة',
+            subtitle: 'مراجعة طلبات المستخدمين الجدد وتحديد القسم والصلاحيات',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => RegistrationRequestsScreen(api: api)),
+            ),
+          ),
+          const SizedBox(height: 10),
           _MenuCard(
             icon: Icons.tune_rounded,
             color: AppColors.primaryDark,

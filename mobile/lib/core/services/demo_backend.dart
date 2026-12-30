@@ -22,6 +22,8 @@ class MasarDemoBackend {
   late List<Map<String, dynamic>> _internalRequests;
   late List<Map<String, dynamic>> _notifications;
   late List<Map<String, dynamic>> _subtasks;
+  late List<Map<String, dynamic>> _locationLogs;
+  late List<Map<String, dynamic>> _registrationRequests;
   Map<String, bool> _uiSettings = Map<String, bool>.from(UiSettings.defaults);
 
   int _nextTicketId = 6;
@@ -29,6 +31,8 @@ class MasarDemoBackend {
   int _nextReportId = 2;
   int _nextRejId = 2;
   int _nextSubtaskId = 3;
+  int _nextLogId = 3;
+  int _nextRegReqId = 2;
   int _nextEmpId = 8;
   int _nextDeptId = 6;
   int _nextReqId = 3;
@@ -40,7 +44,9 @@ class MasarDemoBackend {
       return {
         'manage_geofence': true,
         'view_all_attendance': true,
+        'approve_outside_attendance': true,
         'view_map': true,
+        'view_task_routes': true,
         'manage_tasks': true,
         'accept_reject_tasks': true,
         'view_evaluations': true,
@@ -55,7 +61,9 @@ class MasarDemoBackend {
       return {
         'manage_geofence': false,
         'view_all_attendance': true,
+        'approve_outside_attendance': true,
         'view_map': true,
+        'view_task_routes': true,
         'manage_tasks': true,
         'accept_reject_tasks': true,
         'view_evaluations': true,
@@ -69,7 +77,9 @@ class MasarDemoBackend {
     return {
       'manage_geofence': false,
       'view_all_attendance': false,
+      'approve_outside_attendance': false,
       'view_map': false,
+      'view_task_routes': false,
       'manage_tasks': false,
       'accept_reject_tasks': true,
       'view_evaluations': false,
@@ -84,7 +94,9 @@ class MasarDemoBackend {
   static Map<String, bool> _mergeDeptPermissions(Map<String, bool> base, DepartmentSettings s) {
     final next = Map<String, bool>.from(base);
     if (s.viewAllAttendance) next['view_all_attendance'] = true;
+    if (s.approveOutsideAttendance) next['approve_outside_attendance'] = true;
     if (s.viewMap) next['view_map'] = true;
+    if (s.viewTaskRoutes) next['view_task_routes'] = true;
     if (s.manageTasks) next['manage_tasks'] = true;
     if (s.viewEvaluations) next['view_evaluations'] = true;
     if (s.manageInternalRequests) next['manage_internal_requests'] = true;
@@ -112,7 +124,9 @@ class MasarDemoBackend {
     _permDefs = const [
       PermissionDefinition(key: 'manage_geofence', label: 'إدارة نطاق الحضور (الزون)', group: 'الحضور'),
       PermissionDefinition(key: 'view_all_attendance', label: 'الاطلاع على حضور وانصراف جميع المستخدمين', group: 'الحضور'),
+      PermissionDefinition(key: 'approve_outside_attendance', label: 'مراجعة والموافقة/الرفض على الحضور خارج النطاق', group: 'الحضور'),
       PermissionDefinition(key: 'view_map', label: 'متابعة خريطة تحركات الفنيين', group: 'الميدان'),
+      PermissionDefinition(key: 'view_task_routes', label: 'الاطلاع على سجل نقاط ومسار تحركات الفنيين', group: 'الميدان'),
       PermissionDefinition(key: 'manage_tasks', label: 'إنشاء وتحويل المهام وإسناد المساعدين', group: 'المهام'),
       PermissionDefinition(key: 'accept_reject_tasks', label: 'قبول/رفض المهام وتحديث الحالة والتقارير', group: 'المهام'),
       PermissionDefinition(key: 'view_evaluations', label: 'عرض تقييمات الفنيين وأسباب الرفض', group: 'التقارير'),
@@ -748,6 +762,52 @@ class MasarDemoBackend {
         ],
       },
     ];
+
+    _locationLogs = [
+      {
+        'id': 1,
+        'ticket_id': 1,
+        'employee_id': 5,
+        'employee_name': 'عمر فاروق',
+        'employee_color': '#B45309',
+        'event_type': 'started_trip',
+        'lat': 30.0444,
+        'lng': 31.2357,
+        'accuracy_meters': 12.0,
+        'distance_to_client_meters': 2410,
+        'recorded_at': ago(75),
+      },
+      {
+        'id': 2,
+        'ticket_id': 1,
+        'employee_id': 5,
+        'employee_name': 'عمر فاروق',
+        'employee_color': '#B45309',
+        'event_type': 'arrived',
+        'lat': 30.0626,
+        'lng': 31.2490,
+        'accuracy_meters': 9.0,
+        'distance_to_client_meters': 29,
+        'recorded_at': ago(50),
+      },
+    ];
+
+    _registrationRequests = [
+      {
+        'id': 1,
+        'full_name': 'طارق سعيد',
+        'email': 'tarek@masar.local',
+        'phone': '+20 100 555 8899',
+        'job_title': 'فني صيانة ميداني',
+        'requested_department_id': 1,
+        'requested_department_name': 'الدعم الفني والصيانة',
+        'note': 'موظف جديد انضم لفريق وسط البلد',
+        'status': 'pending',
+        'reviewer_name': null,
+        'review_note': '',
+        'created_at': ago(65),
+      },
+    ];
   }
 
   Ticket _hydrateTicket(Map<String, dynamic> raw) {
@@ -767,6 +827,96 @@ class MasarDemoBackend {
     );
     currentUser = found;
     return found;
+  }
+
+  String submitRegistrationRequest(Map<String, dynamic> p) {
+    final dept = _departments.where((d) => d.id == p['requested_department_id']).firstOrNull;
+    final raw = <String, dynamic>{
+      'id': _nextRegReqId++,
+      'full_name': (p['full_name'] ?? '').toString().trim(),
+      'email': (p['email'] ?? '').toString().trim().toLowerCase(),
+      'phone': (p['phone'] ?? '').toString().trim(),
+      'job_title': (p['job_title'] ?? '').toString().trim(),
+      'requested_department_id': dept?.id,
+      'requested_department_name': dept?.name,
+      'note': (p['note'] ?? '').toString().trim(),
+      'status': 'pending',
+      'reviewer_name': null,
+      'review_note': '',
+      'created_at': DateTime.now().toIso8601String(),
+    };
+    _registrationRequests = [raw, ..._registrationRequests];
+    _notifications = [
+      {
+        'id': _nextNotifId++,
+        'title': 'طلب تسجيل حساب جديد بانتظار موافقتك',
+        'body': '${raw['full_name']} (${raw['email']})',
+        'kind': 'info',
+        'reference_id': raw['id'],
+        'is_read': false,
+        'created_at': DateTime.now().toIso8601String(),
+      },
+      ..._notifications,
+    ];
+    return 'تم إرسال طلب تسجيل الحساب بنجاح وهو الآن بانتظار موافقة مدير النظام.';
+  }
+
+  List<RegistrationRequest> getRegistrationRequests() =>
+      _registrationRequests.map(RegistrationRequest.fromJson).toList();
+
+  String reviewRegistrationRequest(
+    int id, {
+    required String decision,
+    String role = 'agent',
+    int? departmentId,
+    int? shiftId,
+    Map<String, bool>? permissions,
+    String reviewNote = '',
+  }) {
+    final idx = _registrationRequests.indexWhere((r) => r['id'] == id);
+    if (idx < 0) return 'الطلب غير موجود';
+    final copy = Map<String, dynamic>.from(_registrationRequests[idx]);
+    copy['status'] = decision == 'approve' ? 'approved' : 'rejected';
+    copy['reviewer_name'] = currentUser?.fullName ?? 'مدير النظام';
+    copy['review_note'] = reviewNote;
+    _registrationRequests[idx] = copy;
+
+    if (decision == 'approve') {
+      final deptId = departmentId ?? (copy['requested_department_id'] as int?);
+      final dept = _departments.where((d) => d.id == deptId).firstOrNull;
+      final shift = _shifts.where((s) => s.id == (shiftId ?? 1)).firstOrNull;
+      final empId = _nextEmpId++;
+      final ds = dept?.settings ?? const DepartmentSettings();
+      final merged = _mergeDeptPermissions(_defaultsForRole(role), ds);
+      if (permissions != null) merged.addAll(permissions);
+      _employees = [
+        ..._employees,
+        Employee(
+          id: empId,
+          employeeCode: 'MSR-${100 + empId}',
+          fullName: copy['full_name'] as String,
+          email: copy['email'] as String,
+          phone: (copy['phone'] ?? '') as String,
+          role: role,
+          jobTitle: (copy['job_title'] ?? 'موظف') as String,
+          departmentId: dept?.id,
+          departmentName: dept?.name,
+          shiftId: shift?.id,
+          shiftName: shift?.name,
+          shiftStartTime: shift?.startTime,
+          shiftEndTime: shift?.endTime,
+          status: 'active',
+          avatarColor: '#0369A1',
+          currentLat: _zone.lat + 0.002,
+          currentLng: _zone.lng + 0.002,
+          permissions: merged,
+          departmentHomeScreen: ds.homeScreen,
+          departmentSettings: ds,
+        ),
+      ];
+      return 'تمت الموافقة على الطلب وإنشاء حساب الموظف بنجاح';
+    }
+    return 'تم رفض طلب التسجيل';
   }
 
   GeofenceZone getGeofence() => _zone;
@@ -1065,8 +1215,8 @@ class MasarDemoBackend {
       'requester_name': (p['requester_name'] ?? '') as String,
       'requester_contact': (p['requester_contact'] ?? '') as String,
       'client_address': (p['client_address'] ?? '') as String,
-      'client_lat': p['client_lat'] ?? (_zone.lat + 0.01),
-      'client_lng': p['client_lng'] ?? (_zone.lng + 0.008),
+      'client_lat': p.containsKey('client_lat') ? p['client_lat'] : null,
+      'client_lng': p.containsKey('client_lng') ? p['client_lng'] : null,
       'department_id': currentUser?.departmentId ?? 1,
       'department_name': currentUser?.departmentName ?? 'الدعم الفني والصيانة',
       'supervisor_id': sup?.id,
@@ -1086,6 +1236,19 @@ class MasarDemoBackend {
       'created_at': now.toIso8601String(),
     };
     _tickets = [raw, ..._tickets];
+    if (p['subtasks'] is List) {
+      for (final st in (p['subtasks'] as List)) {
+        if (st is Map) {
+          final title = (st['title'] ?? '').toString().trim();
+          if (title.isEmpty) continue;
+          final items = (st['items'] as List<dynamic>? ?? [])
+              .map((e) => e.toString().trim())
+              .where((s) => s.isNotEmpty)
+              .toList();
+          createSubtask(id, title: title, assigneeId: st['assignee_id'] as int?, items: items);
+        }
+      }
+    }
     return _hydrateTicket(raw);
   }
 
@@ -1187,7 +1350,21 @@ class MasarDemoBackend {
     _subtasks = _subtasks.where((s) => !(s['id'] == subtaskId && s['ticket_id'] == ticketId)).toList();
   }
 
-  Ticket updateFieldStatus(int id, String fieldStatus, {String rejectionReason = ''}) {
+  List<TaskLocationLog> getTaskLocationLogs(int ticketId) {
+    return _locationLogs
+        .where((l) => l['ticket_id'] == ticketId)
+        .map(TaskLocationLog.fromJson)
+        .toList();
+  }
+
+  Ticket updateFieldStatus(
+    int id,
+    String fieldStatus, {
+    String rejectionReason = '',
+    double? lat,
+    double? lng,
+    double? accuracyMeters,
+  }) {
     final idx = _tickets.indexWhere((t) => t['id'] == id);
     final u = Map<String, dynamic>.from(_tickets[idx]);
     u['field_status'] = fieldStatus;
@@ -1234,6 +1411,34 @@ class MasarDemoBackend {
       u['status'] = 'resolved';
     }
     _tickets[idx] = u;
+
+    const checkpoints = {'started_trip', 'arrived', 'work_started', 'paused_later', 'completed', 'departed'};
+    if (checkpoints.contains(fieldStatus)) {
+      final emp = currentUser ?? _employees.first;
+      final pLat = lat ?? emp.currentLat ?? _zone.lat;
+      final pLng = lng ?? emp.currentLng ?? _zone.lng;
+      final cLat = (u['client_lat'] as num?)?.toDouble();
+      final cLng = (u['client_lng'] as num?)?.toDouble();
+      final dist = (cLat != null && cLng != null) ? haversineMeters(pLat, pLng, cLat, cLng) : null;
+      _locationLogs = [
+        ..._locationLogs,
+        {
+          'id': _nextLogId++,
+          'ticket_id': id,
+          'employee_id': emp.id,
+          'employee_name': emp.fullName,
+          'employee_color': emp.avatarColor,
+          'event_type': fieldStatus,
+          'lat': pLat,
+          'lng': pLng,
+          'accuracy_meters': accuracyMeters ?? 10.0,
+          'distance_to_client_meters': dist,
+          'recorded_at': DateTime.now().toIso8601String(),
+        },
+      ];
+      updateEmployeeLocation(emp.id, pLat, pLng);
+    }
+
     return _hydrateTicket(u);
   }
 
@@ -1274,6 +1479,7 @@ class MasarDemoBackend {
       'author_id': u.id,
       'author_name': u.fullName,
       'author_color': u.avatarColor,
+      'report_stage': (p['report_stage'] == 'in_progress') ? 'in_progress' : 'final',
       'summary': (p['summary'] ?? '') as String,
       'parts_used': (p['parts_used'] ?? '') as String,
       'recommendations': (p['recommendations'] ?? '') as String,
@@ -1374,6 +1580,9 @@ class MasarDemoBackend {
     final visibleRecords = u.can('view_all_attendance')
         ? _attendance.where((a) => a['work_date'] == today).toList()
         : myHistory;
+    final outsidePending = u.can('approve_outside_attendance')
+        ? _attendance.where((a) => a['approval_status'] == 'pending' && a['within_zone'] == false).toList()
+        : <Map<String, dynamic>>[];
     return {
       'date': today,
       'zone': {
@@ -1386,10 +1595,12 @@ class MasarDemoBackend {
       },
       'myToday': myToday,
       'myHistory': myHistory,
+      'outsidePending': outsidePending,
       'summary': {
         'presentCount': _attendance.where((a) => a['work_date'] == today && a['status'] == 'present').length,
         'lateCount': _attendance.where((a) => a['work_date'] == today && a['status'] == 'late').length,
         'leaveCount': _attendance.where((a) => a['work_date'] == today && a['status'] == 'leave').length,
+        'pendingOutsideCount': outsidePending.length,
       },
       'records': visibleRecords,
     };
@@ -1402,13 +1613,15 @@ class MasarDemoBackend {
         .toList();
   }
 
-  String checkIn({double? lat, double? lng}) {
+  String checkIn({double? lat, double? lng, String outsideReason = ''}) {
     final u = currentUser ?? _employees.first;
     final pLat = lat ?? _zone.lat;
     final pLng = lng ?? _zone.lng;
     final dist = haversineMeters(pLat, pLng, _zone.lat, _zone.lng);
-    if (dist > _zone.radiusMeters) {
-      throw Exception('أنت خارج نطاق الشركة المحدد (${_zone.name}). المسافة الحالية: $dist م والمسموح: ${_zone.radiusMeters} م');
+    final within = dist <= _zone.radiusMeters;
+    final reason = outsideReason.trim();
+    if (!within && reason.isEmpty) {
+      throw Exception('أنت خارج نطاق الشركة المحدد (${_zone.name}). المسافة الحالية: $dist م والمسموح: ${_zone.radiusMeters} م. يرجى كتابة السبب لإرسال طلب حضور استثنائي.');
     }
     final now = DateTime.now();
     final today = now.toIso8601String().substring(0, 10);
@@ -1422,16 +1635,49 @@ class MasarDemoBackend {
         'work_date': today,
         'check_in': now.toIso8601String(),
         'check_out': null,
-        'status': 'present',
+        'status': within ? 'present' : 'pending_approval',
         'work_minutes': 0,
+        'check_in_lat': pLat,
+        'check_in_lng': pLng,
         'distance_meters': dist,
-        'within_zone': true,
+        'within_zone': within,
         'zone_name': _zone.name,
+        'approval_status': within ? 'approved' : 'pending',
+        'outside_reason': reason,
+        'review_note': '',
         'notes': '',
       },
       ..._attendance.where((a) => !(a['employee_id'] == u.id && a['work_date'] == today)),
     ];
+    if (!within) {
+      _notifications = [
+        {
+          'id': _nextNotifId++,
+          'title': 'طلب حضور خارج النطاق — ${u.fullName}',
+          'body': 'المسافة: $dist م • السبب: $reason',
+          'kind': 'attendance',
+          'reference_id': _attendance.first['id'],
+          'is_read': false,
+          'created_at': now.toIso8601String(),
+        },
+        ..._notifications,
+      ];
+      return 'تم إرسال طلب الحضور خارج النطاق للمراجعة ($dist م) وسيتم إشعار الإدارة والمحاسب.';
+    }
     return 'تم تسجيل الحضور داخل نطاق الشركة بنجاح ($dist م)';
+  }
+
+  String reviewOutsideAttendance(int attendanceId, {required String decision, String reviewNote = ''}) {
+    final idx = _attendance.indexWhere((a) => a['id'] == attendanceId);
+    if (idx < 0) return 'سجل الحضور غير موجود';
+    final copy = Map<String, dynamic>.from(_attendance[idx]);
+    copy['approval_status'] = decision == 'approve' ? 'approved' : 'rejected';
+    copy['status'] = decision == 'approve' ? 'present' : 'absent';
+    copy['review_note'] = reviewNote;
+    _attendance[idx] = copy;
+    return decision == 'approve'
+        ? 'تمت الموافقة واعتماد وقت الحضور الحقيقي'
+        : 'تم الرفض وتسجيل اليوم كغياب';
   }
 
   String checkOut() {

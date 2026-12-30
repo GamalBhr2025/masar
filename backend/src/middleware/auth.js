@@ -6,7 +6,9 @@ export function parseDepartmentSettings(rawJson) {
   const defaults = {
     home_screen: 'default', // 'default' | 'attendance' | 'tasks' | 'map' | 'requests'
     view_all_attendance: false,
+    approve_outside_attendance: false,
     view_map: false,
+    view_task_routes: false,
     manage_tasks: false,
     view_evaluations: false,
     manage_internal_requests: true,
@@ -40,7 +42,9 @@ export function sanitizeEmployee(row) {
   // Inherit department-level enabled permissions automatically for linked employees
   for (const k of [
     'view_all_attendance',
+    'approve_outside_attendance',
     'view_map',
+    'view_task_routes',
     'manage_tasks',
     'view_evaluations',
     'manage_internal_requests',

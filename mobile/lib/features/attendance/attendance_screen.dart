@@ -34,6 +34,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   Map<String, dynamic> _summary = {};
   List<AttendanceRecord> _records = [];
   List<AttendanceRecord> _myHistory = [];
+  List<AttendanceRecord> _outsidePending = [];
   List<LeaveRequest> _leaves = [];
 
   @override
@@ -103,6 +104,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       final hist = (att['myHistory'] as List<dynamic>? ?? [])
           .map((e) => AttendanceRecord.fromJson(e as Map<String, dynamic>))
           .toList();
+      final pendingOut = (att['outsidePending'] as List<dynamic>? ?? [])
+          .map((e) => AttendanceRecord.fromJson(e as Map<String, dynamic>))
+          .toList();
       final rawZone = att['zone'];
       setState(() {
         _zone = rawZone == null ? null : GeofenceZone.fromJson(rawZone as Map<String, dynamic>);
@@ -110,6 +114,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         _summary = (att['summary'] as Map<String, dynamic>?) ?? {};
         _records = recs;
         _myHistory = hist;
+        _outsidePending = pendingOut;
         _leaves = leaves;
       });
     } on ApiException catch (e) {
@@ -121,9 +126,58 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   }
 
   Future<void> _checkIn() async {
+    final z = _zone;
+    final outside = z != null && _distanceToZone > z.radiusMeters;
+    String outsideReason = '';
+
+    if (outside) {
+      final ctrl = TextEditingController();
+      final res = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('طلب حضور خارج نطاق الشركة'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'أنت على بُعد $_distanceToZone م من النطاق المسموح (${z.radiusMeters} م).\nيمكنك إرسال طلب حضور استثنائي بموافقة المدير والمحاسب.',
+                style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctrl,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'سبب التسجيل خارج النطاق *',
+                  hintText: 'مثال: توجهت مباشرةً لموقع عميل طارئ...',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            FilledButton(
+              onPressed: () {
+                if (ctrl.text.trim().isEmpty) return;
+                Navigator.pop(ctx, ctrl.text.trim());
+              },
+              child: const Text('إرسال الطلب للمراجعة'),
+            ),
+          ],
+        ),
+      );
+      if (res == null || res.isEmpty) return;
+      outsideReason = res;
+    }
+
     setState(() => _acting = true);
     try {
-      final msg = await widget.api.checkIn(lat: _currentLat, lng: _currentLng);
+      final msg = await widget.api.checkIn(
+        lat: _currentLat,
+        lng: _currentLng,
+        outsideReason: outsideReason,
+      );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
       _load();
@@ -134,6 +188,45 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       );
     } finally {
       if (mounted) setState(() => _acting = false);
+    }
+  }
+
+  Future<void> _reviewOutside(AttendanceRecord r, String decision) async {
+    final noteCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(decision == 'approve' ? 'اعتماد حضور ${r.employeeName}' : 'رفض وتسجيل غياب ${r.employeeName}'),
+        content: TextField(
+          controller: noteCtrl,
+          decoration: const InputDecoration(labelText: 'ملاحظة المراجعة (اختياري)'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: decision == 'approve' ? AppColors.success : AppColors.danger,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(decision == 'approve' ? 'موافقة (الوقت الحقيقي)' : 'رفض (غياب)'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      try {
+        final msg = await widget.api.reviewOutsideAttendance(
+          r.id,
+          decision: decision,
+          reviewNote: noteCtrl.text.trim(),
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        _load();
+      } on ApiException catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
     }
   }
 
@@ -428,9 +521,10 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                   const SizedBox(height: 12),
                   if (!hasCheckedIn)
                     FilledButton.icon(
+                      style: inside ? null : FilledButton.styleFrom(backgroundColor: AppColors.warning),
                       onPressed: _acting ? null : _checkIn,
-                      icon: const Icon(Icons.login_rounded),
-                      label: const Text('تسجيل الحضور داخل الزون'),
+                      icon: Icon(inside ? Icons.login_rounded : Icons.edit_location_alt_outlined),
+                      label: Text(inside ? 'تسجيل الحضور داخل الزون' : 'طلب حضور خارج النطاق (مع ذكر السبب)'),
                     )
                   else if (!hasCheckedOut)
                     FilledButton.icon(
@@ -449,6 +543,71 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               ),
             ),
           ),
+          if (widget.currentUser.can('approve_outside_attendance') && _outsidePending.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            SectionHeader(title: 'طلبات حضور خارج النطاق (${_outsidePending.length})'),
+            const SizedBox(height: 8),
+            ..._outsidePending.map((r) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Card(
+                    color: AppColors.warningSoft.withValues(alpha: 0.45),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              EmployeeAvatar(name: r.employeeName, hexColor: r.avatarColor, radius: 18),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(r.employeeName, style: const TextStyle(fontWeight: FontWeight.w800)),
+                                    Text(
+                                      'الوقت الحقيقي: ${MasarLabels.formatIsoTime(r.checkIn)} • المسافة: ${r.distanceMeters ?? 0} م',
+                                      style: const TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const StatusBadge(
+                                label: 'معلق',
+                                color: AppColors.warning,
+                                backgroundColor: AppColors.warningSoft,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text('السبب: ${r.outsideReason}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: FilledButton.icon(
+                                  style: FilledButton.styleFrom(backgroundColor: AppColors.success),
+                                  onPressed: () => _reviewOutside(r, 'approve'),
+                                  icon: const Icon(Icons.check_rounded, size: 18),
+                                  label: const Text('موافقة (الوقت الحقيقي)'),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () => _reviewOutside(r, 'reject'),
+                                  icon: const Icon(Icons.close_rounded, size: 18, color: AppColors.danger),
+                                  label: const Text('رفض (غياب)', style: TextStyle(color: AppColors.danger)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                )),
+          ],
           if (widget.currentUser.isManager || widget.uiSettings.techShowAttendanceHistory) ...[
             const SizedBox(height: 14),
             const SectionHeader(title: 'أوقات حضوري وانصرافي'),

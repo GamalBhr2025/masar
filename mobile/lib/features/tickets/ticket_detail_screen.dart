@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import '../../core/models/models.dart';
 import '../../core/services/api_client.dart';
+import '../../core/services/location_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../../core/widgets/map_location_picker.dart';
 
 class TicketDetailScreen extends StatefulWidget {
   final MasarApiClient api;
@@ -348,16 +350,91 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
     }
   }
 
+  Future<void> _openRouteViewer() async {
+    final t = _ticket;
+    if (t == null) return;
+    try {
+      final logs = await widget.api.getTaskLocationLogs(t.id);
+      if (!mounted) return;
+      await showTaskRouteSheet(context, ticket: t, logs: logs);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  List<String> _missingReportTechNames() {
+    final t = _ticket;
+    if (t == null) return [];
+    final reportedIds = _reports.map((r) => r.authorId).whereType<int>().toSet();
+    final reportedNames = _reports.map((r) => r.authorName).toSet();
+    final missing = <String>[];
+    if (t.assigneeId != null && !reportedIds.contains(t.assigneeId) && !reportedNames.contains(t.assigneeName)) {
+      if (t.assigneeName != null) missing.add(t.assigneeName!);
+    }
+    for (final a in t.assistants) {
+      if (!reportedIds.contains(a.id) && !reportedNames.contains(a.fullName)) {
+        missing.add(a.fullName);
+      }
+    }
+    return missing;
+  }
+
   Future<void> _setFieldStatus(String status, {String reason = ''}) async {
+    // Gentle reminder ONLY (not a hard block) when closing/completing with missing technician reports
+    if (status == 'completed') {
+      final missing = _missingReportTechNames();
+      if (missing.isNotEmpty && mounted) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('تنبيه: تقارير غير مرفوعة'),
+            content: Text(
+              'لم يرفع الفنيون التاليون تقريراً بعد: ${missing.join("، ")}.\nهل تريد المتابعة وإنهاء المهمة على أي حال؟',
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('متابعة وإنهاء')),
+            ],
+          ),
+        );
+        if (proceed != true) return;
+      }
+    }
+
+    double? lat;
+    double? lng;
+    double? acc;
+    const checkpoints = {'started_trip', 'arrived', 'work_started', 'paused_later', 'completed', 'departed'};
+    if (checkpoints.contains(status)) {
+      try {
+        final pos = await LocationService.getCurrentPosition();
+        lat = pos.lat;
+        lng = pos.lng;
+        acc = pos.accuracyMeters;
+      } catch (_) {
+        // Fallback gracefully in offline/test environments
+      }
+    }
+
     try {
       final updated = await widget.api.updateFieldStatus(
         widget.ticketId,
         status,
         rejectionReason: reason,
+        lat: lat,
+        lng: lng,
+        accuracyMeters: acc,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('حالة المهمة: ${MasarLabels.fieldStatus(status)}')),
+        SnackBar(
+          content: Text(
+            checkpoints.contains(status) && lat != null
+                ? 'حالة المهمة: ${MasarLabels.fieldStatus(status)} (تم حفظ نقطة الموقع ✓)'
+                : 'حالة المهمة: ${MasarLabels.fieldStatus(status)}',
+          ),
+        ),
       );
       setState(() => _ticket = updated);
       _load();
@@ -575,6 +652,12 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
       appBar: AppBar(
         title: Text(t == null ? 'تفاصيل المهمة' : t.ticketNumber),
         actions: [
+          if (widget.currentUser.can('view_task_routes') && t != null)
+            IconButton(
+              tooltip: 'مسار حركة الفنيين',
+              onPressed: _openRouteViewer,
+              icon: const Icon(Icons.route_rounded),
+            ),
           if (canManage && t != null)
             IconButton(
               tooltip: 'تعديل المهمة',
@@ -847,6 +930,35 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
                             actionLabel: 'إضافة تقرير',
                             onAction: _showReportSheet,
                           ),
+                          if (t.assigneeName != null || t.assistants.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                if (t.assigneeName != null)
+                                  StatusBadge(
+                                    label: _reports.any((r) => r.authorId == t.assigneeId || r.authorName == t.assigneeName)
+                                        ? '${t.assigneeName!} ✓'
+                                        : '${t.assigneeName!} ⏳',
+                                    color: _reports.any((r) => r.authorId == t.assigneeId || r.authorName == t.assigneeName)
+                                        ? AppColors.success
+                                        : AppColors.warning,
+                                    backgroundColor: _reports.any((r) => r.authorId == t.assigneeId || r.authorName == t.assigneeName)
+                                        ? AppColors.successSoft
+                                        : AppColors.warningSoft,
+                                  ),
+                                ...t.assistants.map((a) {
+                                  final done = _reports.any((r) => r.authorId == a.id || r.authorName == a.fullName);
+                                  return StatusBadge(
+                                    label: done ? '${a.fullName} ✓' : '${a.fullName} ⏳',
+                                    color: done ? AppColors.success : AppColors.warning,
+                                    backgroundColor: done ? AppColors.successSoft : AppColors.warningSoft,
+                                  );
+                                }),
+                              ],
+                            ),
+                          ],
                           const SizedBox(height: 6),
                           if (_reports.isEmpty)
                             const Card(
@@ -866,9 +978,16 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         Row(
-                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                           children: [
-                                            Text(r.authorName, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                            Expanded(
+                                              child: Text(r.authorName, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                            ),
+                                            StatusBadge(
+                                              label: r.isInProgress ? 'أثناء العمل' : 'نهائي',
+                                              color: r.isInProgress ? AppColors.info : AppColors.success,
+                                              backgroundColor: r.isInProgress ? AppColors.infoSoft : AppColors.successSoft,
+                                            ),
+                                            const SizedBox(width: 6),
                                             StatusBadge(
                                               label: '${r.durationMinutes} د',
                                               color: AppColors.primary,

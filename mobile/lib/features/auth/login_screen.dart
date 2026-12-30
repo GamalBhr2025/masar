@@ -62,6 +62,125 @@ class _LoginScreenState extends State<LoginScreen> {
     });
   }
 
+  Future<void> _openRegisterRequestSheet() async {
+    final nameCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    final jobCtrl = TextEditingController();
+    final noteCtrl = TextEditingController();
+    widget.api.setBaseUrl(_serverCtrl.text);
+    final depts = await widget.api.getPublicDepartments();
+    int? deptId = depts.isNotEmpty ? depts.first['id'] as int? : null;
+    bool submitting = false;
+
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+            left: 16,
+            right: 16,
+            top: 16,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('طلب تسجيل حساب جديد', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 4),
+                const Text(
+                  'لن يتم تفعيل الدخول إلا بعد موافقة مدير النظام وتحديد القسم والصلاحيات.',
+                  style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 12),
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'الاسم الكامل *')),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: emailCtrl,
+                  textDirection: TextDirection.ltr,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(labelText: 'البريد الإلكتروني *'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: phoneCtrl,
+                  textDirection: TextDirection.ltr,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(labelText: 'رقم الهاتف'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: passCtrl,
+                  obscureText: true,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(labelText: 'كلمة المرور المطلوبة (6 أحرف على الأقل) *'),
+                ),
+                const SizedBox(height: 8),
+                TextField(controller: jobCtrl, decoration: const InputDecoration(labelText: 'المسمى الوظيفي المطلوب')),
+                const SizedBox(height: 8),
+                if (depts.isNotEmpty)
+                  DropdownButtonFormField<int?>(
+                    initialValue: deptId,
+                    decoration: const InputDecoration(labelText: 'القسم المقترح'),
+                    items: depts
+                        .map((d) => DropdownMenuItem<int?>(value: d['id'] as int, child: Text('${d['name']}')))
+                        .toList(),
+                    onChanged: (v) => setS(() => deptId = v),
+                  ),
+                const SizedBox(height: 8),
+                TextField(controller: noteCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'ملاحظة للإدارة (اختياري)')),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: submitting
+                      ? null
+                      : () async {
+                          if (nameCtrl.text.trim().isEmpty || !emailCtrl.text.contains('@') || passCtrl.text.length < 6) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              const SnackBar(content: Text('أكمل الاسم والبريد وكلمة المرور (6 أحرف على الأقل)')),
+                            );
+                            return;
+                          }
+                          setS(() => submitting = true);
+                          try {
+                            final msg = await widget.api.submitRegistrationRequest({
+                              'full_name': nameCtrl.text.trim(),
+                              'email': emailCtrl.text.trim(),
+                              'phone': phoneCtrl.text.trim(),
+                              'password': passCtrl.text,
+                              'job_title': jobCtrl.text.trim(),
+                              'requested_department_id': deptId,
+                              'note': noteCtrl.text.trim(),
+                            });
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                            }
+                          } on ApiException catch (e) {
+                            if (ctx.mounted) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                SnackBar(backgroundColor: AppColors.danger, content: Text(e.message)),
+                              );
+                            }
+                          } finally {
+                            if (ctx.mounted) setS(() => submitting = false);
+                          }
+                        },
+                  icon: const Icon(Icons.send_rounded, size: 18),
+                  label: const Text('إرسال طلب التسجيل للمراجعة'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -224,6 +343,12 @@ class _LoginScreenState extends State<LoginScreen> {
                                     },
                               icon: const Icon(Icons.play_arrow_rounded),
                               label: const Text('تجربة سريعة بدون خادم (بيانات تجريبية)'),
+                            ),
+                            const SizedBox(height: 6),
+                            TextButton.icon(
+                              onPressed: _loading ? null : _openRegisterRequestSheet,
+                              icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
+                              label: const Text('مستخدم جديد؟ طلب تسجيل حساب (بموافقة الإدارة)'),
                             ),
                           ],
                         ),

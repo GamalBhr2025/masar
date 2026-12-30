@@ -1,6 +1,8 @@
 import { computeSlaDeadlines, createNotification } from '../db/database.js';
 import { requireAuth, requirePermission } from '../middleware/auth.js';
+import { haversineMeters, isValidCoord } from '../utils/geo.js';
 import { HttpError, nowIso, readJsonBody, requireFields, sendJson } from '../utils/http.js';
+import { hasPermission } from '../utils/permissions.js';
 
 export const VALID_FIELD_STATUSES = [
   'assigned',
@@ -206,13 +208,40 @@ export function registerTicketRoutes(router) {
       };
     });
 
+    const locationLogs = hasPermission(ctx.user, 'view_task_routes')
+      ? ctx.db
+          .prepare(`
+            SELECT l.*, e.full_name AS employee_name, e.avatar_color AS employee_color
+            FROM task_location_logs l
+            LEFT JOIN employees e ON e.id = l.employee_id
+            WHERE l.ticket_id = ?
+            ORDER BY l.recorded_at ASC
+          `)
+          .all(id)
+      : [];
+
     sendJson(ctx.res, 200, {
       ticket: enrichTicket(ctx.db, row),
       notes: notes.map((n) => ({ ...n, is_internal: Boolean(n.is_internal) })),
       reports,
       rejections,
       subtasks,
+      location_logs: locationLogs,
     });
+  });
+
+  router.get('/api/tickets/:id/location-logs', requireAuth, requirePermission('view_task_routes'), (ctx) => {
+    const id = Number(ctx.params.id);
+    const logs = ctx.db
+      .prepare(`
+        SELECT l.*, e.full_name AS employee_name, e.avatar_color AS employee_color
+        FROM task_location_logs l
+        LEFT JOIN employees e ON e.id = l.employee_id
+        WHERE l.ticket_id = ?
+        ORDER BY l.recorded_at ASC
+      `)
+      .all(id);
+    sendJson(ctx.res, 200, { logs });
   });
 
   router.post('/api/tickets', requireAuth, requirePermission('manage_tasks'), async (ctx) => {
@@ -250,8 +279,8 @@ export function registerTicketRoutes(router) {
         String(body.requester_name).trim(),
         String(body.requester_contact || '').trim(),
         String(body.client_address || '').trim(),
-        body.client_lat !== undefined && body.client_lat !== null ? Number(body.client_lat) : 30.049,
-        body.client_lng !== undefined && body.client_lng !== null ? Number(body.client_lng) : 31.239,
+        body.client_lat === null ? null : (body.client_lat !== undefined ? Number(body.client_lat) : null),
+        body.client_lng === null ? null : (body.client_lng !== undefined ? Number(body.client_lng) : null),
         body.department_id ? Number(body.department_id) : ctx.user.department_id,
         supervisorId,
         assigneeId,
@@ -264,6 +293,32 @@ export function registerTicketRoutes(router) {
       );
 
     const newId = Number(info.lastInsertRowid);
+    if (Array.isArray(body.subtasks)) {
+      const insertSub = ctx.db.prepare(`
+        INSERT INTO ticket_subtasks (ticket_id, assignee_id, title, checklist_json, created_by, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const st of body.subtasks) {
+        if (!st || !String(st.title || '').trim()) continue;
+        const rawItems = Array.isArray(st.items) ? st.items : [];
+        const items = rawItems
+          .map((item, idx) => {
+            const text = typeof item === 'string' ? item.trim() : String(item?.text || '').trim();
+            if (!text) return null;
+            return { id: idx + 1, text, done: false, done_at: null };
+          })
+          .filter(Boolean);
+        insertSub.run(
+          newId,
+          st.assignee_id ? Number(st.assignee_id) : null,
+          String(st.title).trim(),
+          JSON.stringify(items),
+          ctx.user.id,
+          createdAt.toISOString(),
+          createdAt.toISOString()
+        );
+      }
+    }
     if (assigneeId && assigneeId !== ctx.user.id) {
       createNotification(ctx.db, {
         employeeId: assigneeId,
@@ -321,6 +376,14 @@ export function registerTicketRoutes(router) {
     if (body.client_address !== undefined) {
       updates.push('client_address = ?');
       params.push(String(body.client_address).trim());
+    }
+    if (body.client_lat !== undefined) {
+      updates.push('client_lat = ?');
+      params.push(body.client_lat === null ? null : Number(body.client_lat));
+    }
+    if (body.client_lng !== undefined) {
+      updates.push('client_lng = ?');
+      params.push(body.client_lng === null ? null : Number(body.client_lng));
     }
     if (body.priority !== undefined) {
       if (!['low', 'medium', 'high', 'critical'].includes(body.priority)) {
@@ -464,6 +527,31 @@ export function registerTicketRoutes(router) {
     params.push(id);
     ctx.db.prepare(`UPDATE tickets SET ${updates.join(', ')} WHERE id = ?`).run(...params);
 
+    // Record exact movement checkpoint ONLY on task transition events (no background polling)
+    const checkpointEvents = ['started_trip', 'arrived', 'work_started', 'paused_later', 'completed', 'departed'];
+    if (checkpointEvents.includes(nextStatus) && body.lat !== undefined && body.lng !== undefined) {
+      const pLat = Number(body.lat);
+      const pLng = Number(body.lng);
+      if (isValidCoord(pLat, pLng)) {
+        const accuracy = body.accuracy_meters !== undefined ? Number(body.accuracy_meters) : null;
+        const distToClient =
+          existing.client_lat !== null && existing.client_lat !== undefined &&
+          existing.client_lng !== null && existing.client_lng !== undefined
+            ? haversineMeters(pLat, pLng, Number(existing.client_lat), Number(existing.client_lng))
+            : null;
+        ctx.db
+          .prepare(`
+            INSERT INTO task_location_logs
+              (ticket_id, employee_id, event_type, lat, lng, accuracy_meters, distance_to_client_meters, recorded_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          `)
+          .run(id, ctx.user.id, nextStatus, pLat, pLng, accuracy, distToClient, now);
+        ctx.db
+          .prepare('UPDATE employees SET current_lat = ?, current_lng = ?, location_updated_at = ? WHERE id = ?')
+          .run(pLat, pLng, now, ctx.user.id);
+      }
+    }
+
     sendJson(ctx.res, 200, { ticket: enrichTicket(ctx.db, loadTicketRow(ctx.db, id)) });
   });
 
@@ -553,15 +641,18 @@ export function registerTicketRoutes(router) {
     requireFields(body, ['summary']);
     const now = nowIso();
 
+    const reportStage = body.report_stage === 'in_progress' ? 'in_progress' : 'final';
+
     const info = ctx.db
       .prepare(`
         INSERT INTO task_reports
-          (ticket_id, author_id, summary, parts_used, recommendations, duration_minutes, client_status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          (ticket_id, author_id, report_stage, summary, parts_used, recommendations, duration_minutes, client_status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         id,
         ctx.user.id,
+        reportStage,
         String(body.summary).trim(),
         String(body.parts_used || '').trim(),
         String(body.recommendations || '').trim(),
