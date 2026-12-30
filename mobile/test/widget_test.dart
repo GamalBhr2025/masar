@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   testWidgets('Admin sees full 5-tab management workspace in RTL', (WidgetTester tester) async {
-    await tester.pumpWidget(const MasarApp());
+    await tester.pumpWidget(const MasarApp(enforceLocation: false));
     await tester.pumpAndSettle();
 
     expect(find.text('مسار'), findsOneWidget);
@@ -37,7 +37,7 @@ void main() {
   });
 
   testWidgets('Regular employee sees only own tasks and personal attendance times', (WidgetTester tester) async {
-    await tester.pumpWidget(const MasarApp());
+    await tester.pumpWidget(const MasarApp(enforceLocation: false));
     await tester.pumpAndSettle();
 
     await tester.ensureVisible(find.text('فني دعم'));

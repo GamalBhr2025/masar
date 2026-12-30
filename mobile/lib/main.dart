@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core/models/models.dart';
 import 'core/services/api_client.dart';
 import 'core/theme/app_theme.dart';
+import 'core/widgets/location_guard.dart';
 import 'features/auth/login_screen.dart';
 import 'features/home/home_shell.dart';
 
@@ -11,8 +12,13 @@ void main() {
 
 class MasarApp extends StatefulWidget {
   final MasarApiClient? apiClient;
+  final bool enforceLocation;
 
-  const MasarApp({super.key, this.apiClient});
+  const MasarApp({
+    super.key,
+    this.apiClient,
+    this.enforceLocation = true,
+  });
 
   @override
   State<MasarApp> createState() => _MasarAppState();
@@ -42,10 +48,16 @@ class _MasarAppState extends State<MasarApp> {
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       home: _currentUser == null
           ? LoginScreen(api: _api, onLoggedIn: _handleLogin)
-          : HomeShell(
+          : LocationGuard(
               api: _api,
               currentUser: _currentUser!,
+              enabled: widget.enforceLocation,
               onLogout: _handleLogout,
+              child: HomeShell(
+                api: _api,
+                currentUser: _currentUser!,
+                onLogout: _handleLogout,
+              ),
             ),
     );
   }
