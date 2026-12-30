@@ -4,3 +4,4 @@
 -dontwarn java.lang.invoke.StringConcatFactory
 -dontwarn javax.annotation.**
 -dontwarn org.slf4j.**
+-dontwarn com.google.android.play.core.**
