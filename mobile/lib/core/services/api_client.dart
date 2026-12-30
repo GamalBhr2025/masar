@@ -234,6 +234,49 @@ class MasarApiClient {
     return UiSettings.fromJson((data['settings'] as Map<String, dynamic>?) ?? {});
   }
 
+  Future<Map<String, dynamic>> getLicenseStatus() async {
+    if (_demo != null) {
+      return {
+        'server_id': 'MSR-DEMO-2026',
+        'configured': true,
+        'valid': true,
+        'expired': false,
+        'read_only': false,
+        'company_name': 'مسار (وضع التجربة)',
+        'plan': 'trial',
+        'expires_at': DateTime.now().add(const Duration(days: 14)).toIso8601String(),
+        'days_remaining': 14,
+        'max_users': 50,
+        'active_users': 5,
+        'reason': 'وضع تجريبي محلي',
+      };
+    }
+    final data = await _request('GET', '/api/license/status');
+    return Map<String, dynamic>.from((data['license'] as Map?) ?? {});
+  }
+
+  Future<Map<String, dynamic>> activateLicense(String licenseKey) async {
+    if (_demo != null) {
+      return {
+        'license': {
+          'server_id': 'MSR-DEMO-2026',
+          'configured': true,
+          'valid': true,
+          'expired': false,
+          'read_only': false,
+          'company_name': 'مسار (مفعّل تجريبياً)',
+          'plan': 'yearly',
+          'expires_at': DateTime.now().add(const Duration(days: 365)).toIso8601String(),
+          'days_remaining': 365,
+          'max_users': 50,
+          'active_users': 5,
+        },
+        'message': 'تم تفعيل الرخصة في الوضع التجريبي',
+      };
+    }
+    return _request('POST', '/api/license/activate', body: {'license_key': licenseKey});
+  }
+
   Future<void> updateEmployeeLocation(int employeeId, double lat, double lng) async {
     if (_demo != null) {
       _demo!.updateEmployeeLocation(employeeId, lat, lng);

@@ -9,6 +9,7 @@ import '../evaluations/evaluations_screen.dart';
 import '../notifications/notifications_screen.dart';
 import '../permissions/permissions_screen.dart';
 import '../auth/registration_requests_screen.dart';
+import '../settings/license_screen.dart';
 import '../settings/storage_backup_screen.dart';
 import '../settings/ui_settings_screen.dart';
 
@@ -77,6 +78,16 @@ class MoreScreen extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         if (isAdmin) ...[
+          _MenuCard(
+            icon: Icons.vpn_key_rounded,
+            color: AppColors.primary,
+            title: 'حالة الاشتراك وتفعيل الرخصة',
+            subtitle: 'معرّف السيرفر، الأيام المتبقية، وتجديد الرخصة',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => LicenseScreen(api: api)),
+            ),
+          ),
+          const SizedBox(height: 10),
           _MenuCard(
             icon: Icons.person_add_alt_1_outlined,
             color: AppColors.warning,

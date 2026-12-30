@@ -115,6 +115,10 @@ export function getLicenseStatus(db) {
   }
 
   const requireLicense = process.env.REQUIRE_LICENSE === 'true';
+  const requireAccountCode = process.env.REQUIRE_ACCOUNT_CODE === 'true';
+  const userRow = db.prepare("SELECT COUNT(*) AS cnt FROM employees WHERE role != 'client' AND status != 'inactive'").get();
+  const activeUsers = Number(userRow?.cnt || 0);
+
   if (!storedKey) {
     return {
       server_id: serverId,
@@ -122,30 +126,53 @@ export function getLicenseStatus(db) {
       valid: !requireLicense,
       expired: false,
       read_only: requireLicense,
+      require_account_code: requireAccountCode,
       reason: requireLicense
         ? 'يتطلب السيرفر كود تفعيل صادر من المالك — النظام في وضع القراءة فقط'
         : 'وضع التشغيل بدون اشتراط رخصة (غير مفعّل)',
       company_name: '',
       plan: 'none',
       expires_at: null,
+      days_remaining: null,
       max_users: 0,
+      active_users: activeUsers,
     };
   }
 
   const result = verifyLicenseKey(storedKey, serverId);
+  let daysRemaining = null;
+  if (result.payload?.expires_at) {
+    const diffMs = new Date(result.payload.expires_at).getTime() - Date.now();
+    daysRemaining = Math.ceil(diffMs / 86_400_000);
+  }
   return {
     server_id: serverId,
     configured: true,
     valid: result.valid,
     expired: result.expired,
     read_only: result.readOnly,
+    require_account_code: requireAccountCode,
     reason: result.reason,
     company_name: result.payload?.company || '',
     plan: result.payload?.plan || 'custom',
     expires_at: result.payload?.expires_at || null,
+    days_remaining: daysRemaining,
     max_users: Number(result.payload?.max_users || 0),
+    active_users: activeUsers,
     issued_at: result.payload?.issued_at || null,
   };
+}
+
+export function verifyAccountCode(rawKey, expectedEmail = '') {
+  const res = verifyLicenseKey(rawKey, null);
+  if (!res.valid) return res;
+  if (!res.payload?.account) {
+    return { valid: false, expired: false, readOnly: false, reason: 'هذا الكود ليس كود تفعيل حساب', payload: null };
+  }
+  if (expectedEmail && String(res.payload.account).toLowerCase() !== String(expectedEmail).toLowerCase()) {
+    return { valid: false, expired: false, readOnly: false, reason: 'كود التفعيل مخصص لحساب آخر', payload: res.payload };
+  }
+  return res;
 }
 
 export function saveLicenseKey(db, rawKey) {

@@ -3,6 +3,7 @@ import { requireAuth, requireRoles, sanitizeEmployee } from '../middleware/auth.
 import { hashPassword, signJwt, verifyPassword } from '../utils/crypto.js';
 import { HttpError, nowIso, readJsonBody, requireFields, sendJson } from '../utils/http.js';
 import { ALL_PERMISSION_KEYS, defaultPermissionsForRole } from '../utils/permissions.js';
+import { getLicenseStatus, verifyAccountCode } from '../utils/license.js';
 
 const REG_AVATAR_COLORS = ['#0F766E', '#0369A1', '#7C3AED', '#BE185D', '#B45309', '#047857', '#1D4ED8'];
 
@@ -146,6 +147,16 @@ export function registerAuthRoutes(router) {
     }
 
     const isClient = reqRow.account_type === 'client' || body.role === 'client';
+    const lic = getLicenseStatus(ctx.db);
+    if (!isClient && lic.valid && lic.max_users > 0 && lic.active_users >= lic.max_users) {
+      throw new HttpError(402, `تم الوصول للحد الأقصى للمستخدمين في الرخصة (${lic.max_users}). يرجى ترقية الاشتراك.`);
+    }
+    if (process.env.REQUIRE_ACCOUNT_CODE === 'true') {
+      const codeCheck = verifyAccountCode(body.account_code || body.activation_code || '', reqRow.email);
+      if (!codeCheck.valid) {
+        throw new HttpError(402, codeCheck.reason || 'يتطلب تفعيل الحساب كود تفعيل صادر من المالك.');
+      }
+    }
     const role = isClient ? 'client' : (['admin', 'supervisor', 'agent'].includes(body.role) ? body.role : 'agent');
     const departmentId = isClient ? null : (body.department_id ? Number(body.department_id) : (reqRow.requested_department_id || null));
     const shiftId = isClient ? null : (body.shift_id ? Number(body.shift_id) : 1);
