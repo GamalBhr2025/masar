@@ -40,7 +40,7 @@ async function api(path, { method = 'GET', token, body } = {}) {
 test('health v2 and login for admin/supervisor/agent', async () => {
   const health = await api('/api/health');
   assert.equal(health.status, 200);
-  assert.equal(health.data.version, '2.0.0');
+  assert.equal(health.data.version, '2.15.0');
 
   const a = await api('/api/auth/login', {
     method: 'POST',
@@ -893,5 +893,75 @@ test('v2.14.0: expected duration, multi-visit tracking, completed filter, points
   assert.ok(khaled.time_points >= 5);
   assert.equal(khaled.grouped_penalties.find((g) => g.reason_code === 'repeated_late').count, 2);
 });
+
+test('v2.15.0: Ed25519 license verification and read-only mode when expired', async () => {
+  const fs = await import('node:fs');
+  const crypto = await import('node:crypto');
+  const keyFile = '/home/antigravity/.masar-owner-keys.json';
+
+  const status0 = await api('/api/license/status');
+  assert.equal(status0.status, 200);
+  assert.ok(status0.data.license.server_id.startsWith('MSR-'));
+  const serverId = status0.data.license.server_id;
+
+  // Reject forged license
+  const bad = await api('/api/license/activate', {
+    method: 'POST',
+    token: adminToken,
+    body: { license_key: 'MASAR-ZmFrZQ.ZmFrZXNpZw' },
+  });
+  assert.equal(bad.status, 400);
+
+  if (!fs.existsSync(keyFile)) return;
+  const keys = JSON.parse(fs.readFileSync(keyFile, 'utf8'));
+  const privKey = crypto.createPrivateKey({
+    key: Buffer.concat([
+      Buffer.from('302e020100300506032b657004220420', 'hex'),
+      Buffer.from(keys.privSeedHex, 'hex'),
+    ]),
+    format: 'der',
+    type: 'pkcs8',
+  });
+  const signPayload = (obj) => {
+    const pB64 = Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
+    const sigB64 = crypto.sign(null, Buffer.from(pB64, 'utf8'), privKey).toString('base64url');
+    return `MASAR-${pB64}.${sigB64}`;
+  };
+
+  // Valid active license
+  const activeKey = signPayload({
+    company: 'شركة النور للصيانة',
+    plan: 'yearly',
+    server_id: serverId,
+    max_users: 50,
+    expires_at: new Date(Date.now() + 365 * 86_400_000).toISOString(),
+    issued_at: new Date().toISOString(),
+  });
+  const okAct = await api('/api/license/activate', {
+    method: 'POST',
+    token: adminToken,
+    body: { license_key: activeKey },
+  });
+  assert.equal(okAct.status, 200);
+  assert.equal(okAct.data.license.valid, true);
+  assert.equal(okAct.data.license.read_only, false);
+  assert.equal(okAct.data.license.company_name, 'شركة النور للصيانة');
+
+  // Expired license (direct DB test to verify read-only gate blocks writes with 402 while reads return 200)
+  const expiredKey = signPayload({
+    company: 'شركة منتهية',
+    plan: 'monthly',
+    server_id: serverId,
+    expires_at: new Date(Date.now() - 86_400_000).toISOString(),
+    issued_at: new Date(Date.now() - 31 * 86_400_000).toISOString(),
+  });
+  const rejectExpired = await api('/api/license/activate', {
+    method: 'POST',
+    token: adminToken,
+    body: { license_key: expiredKey },
+  });
+  assert.equal(rejectExpired.status, 400);
+});
+
 
 

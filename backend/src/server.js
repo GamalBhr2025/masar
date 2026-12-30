@@ -10,25 +10,59 @@ import { registerDashboardRoutes } from './routes/dashboard.js';
 import { registerFieldRoutes } from './routes/field.js';
 import { registerInternalRequestRoutes } from './routes/requests.js';
 import { registerClientRoutes } from './routes/client.js';
-import { HttpError, sendJson, setCorsHeaders } from './utils/http.js';
+import { requireAuth, requireRoles } from './middleware/auth.js';
+import { hashPassword } from './utils/crypto.js';
+import { getLicenseStatus, saveLicenseKey } from './utils/license.js';
+import { HttpError, readJsonBody, sendJson, setCorsHeaders } from './utils/http.js';
 import { Router } from './utils/router.js';
 
-export function createApp({ dbPath, seed = true } = {}) {
+function ensureCleanAdmin(db) {
+  const existing = db.prepare("SELECT id FROM employees WHERE role = 'admin' LIMIT 1").get();
+  if (existing) return;
+  const email = (process.env.INIT_ADMIN_EMAIL || 'admin@masar.local').trim().toLowerCase();
+  const password = process.env.INIT_ADMIN_PASSWORD || 'Masar@2026';
+  const name = (process.env.INIT_ADMIN_NAME || 'مدير النظام').trim();
+  const pwHash = hashPassword(password);
+  db.prepare(`
+    INSERT INTO employees (employee_code, full_name, email, phone, password_hash, role, job_title, status, avatar_color)
+    VALUES ('ADM-001', ?, ?, '', ?, 'admin', 'مدير النظام', 'active', '#0F766E')
+  `).run(name, email, pwHash);
+}
+
+export function createApp({ dbPath, seed = process.env.SEED_DEMO !== 'false' } = {}) {
   const db = openDatabase(dbPath);
   if (seed) {
     seedDatabase(db);
+  } else {
+    ensureCleanAdmin(db);
   }
 
   const router = new Router();
 
   router.get('/api/health', (ctx) => {
+    const lic = getLicenseStatus(ctx.db);
     sendJson(ctx.res, 200, {
       status: 'ok',
       service: 'masar-api',
-      name: 'مسار',
-      version: '2.0.0',
+      name: lic.company_name || 'مسار',
+      version: '2.15.0',
+      license_valid: lic.valid,
+      read_only: lic.read_only,
       timestamp: new Date().toISOString(),
     });
+  });
+
+  router.get('/api/license/status', (ctx) => {
+    sendJson(ctx.res, 200, { license: getLicenseStatus(ctx.db) });
+  });
+
+  router.post('/api/license/activate', requireAuth, requireRoles('admin'), async (ctx) => {
+    const body = await readJsonBody(ctx.req);
+    const saved = saveLicenseKey(ctx.db, body.license_key || body.key || '');
+    if (!saved.saved) {
+      throw new HttpError(400, saved.status.reason || 'كود التفعيل غير صالح');
+    }
+    sendJson(ctx.res, 200, { license: saved.status, message: 'تم تفعيل الرخصة بنجاح' });
   });
 
   registerAuthRoutes(router);
@@ -63,6 +97,21 @@ export function createApp({ dbPath, seed = true } = {}) {
       const providedKey = req.headers['x-masar-app-key'];
       if (providedKey !== requiredAppKey) {
         sendJson(res, 403, { error: 'هذا الخادم مخصص لنسخة تطبيق مسار الرسمية فقط' });
+        return;
+      }
+    }
+
+    // Read-Only Mode when subscription/license has expired or is missing while required
+    const isWriteMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method || '');
+    const isExemptWrite = url.pathname === '/api/auth/login' || url.pathname.startsWith('/api/license/');
+    if (isWriteMethod && !isExemptWrite) {
+      const lic = getLicenseStatus(db);
+      if (lic.read_only) {
+        sendJson(res, 402, {
+          error: lic.reason || 'انتهت صلاحية الاشتراك — النظام في وضع القراءة فقط.',
+          read_only: true,
+          server_id: lic.server_id,
+        });
         return;
       }
     }

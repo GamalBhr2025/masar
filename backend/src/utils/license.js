@@ -1,0 +1,163 @@
+import crypto from 'node:crypto';
+import { nowIso } from './http.js';
+
+// Owner Ed25519 PUBLIC KEY ONLY — cannot be used to forge licenses!
+const OWNER_PUBLIC_KEY_SPKI_B64 = 'MCowBQYDK2VwAyEAa7g+ACcrxoYsIqejGg97GRge04aCuhRIP6RUcsZH0gU=';
+
+function getPublicKey() {
+  return crypto.createPublicKey({
+    key: Buffer.from(OWNER_PUBLIC_KEY_SPKI_B64, 'base64'),
+    format: 'der',
+    type: 'spki',
+  });
+}
+
+function fromBase64Url(str) {
+  const padded = str.replace(/-/g, '+').replace(/_/g, '/');
+  return Buffer.from(padded, 'base64');
+}
+
+export function getServerId(db) {
+  const row = db.prepare("SELECT value_json FROM app_settings WHERE key = 'server_id'").get();
+  if (row) {
+    try {
+      const parsed = JSON.parse(row.value_json);
+      if (parsed?.id) return String(parsed.id);
+    } catch {
+      // regenerate below
+    }
+  }
+  const part1 = crypto.randomBytes(2).toString('hex').toUpperCase();
+  const part2 = crypto.randomBytes(2).toString('hex').toUpperCase();
+  const id = `MSR-${part1}-${part2}`;
+  db.prepare(`
+    INSERT INTO app_settings (key, value_json, updated_at)
+    VALUES ('server_id', ?, ?)
+    ON CONFLICT(key) DO NOTHING
+  `).run(JSON.stringify({ id }), nowIso());
+  return id;
+}
+
+export function verifyLicenseKey(rawKey, serverId) {
+  const key = String(rawKey || '').trim();
+  if (!key) {
+    return { valid: false, expired: false, readOnly: false, reason: 'لا توجد رخصة مفعّلة', payload: null };
+  }
+  const clean = key.startsWith('MASAR-') ? key.slice(6) : key;
+  const parts = clean.split('.');
+  if (parts.length !== 2) {
+    return { valid: false, expired: false, readOnly: true, reason: 'صيغة كود التفعيل غير صالحة', payload: null };
+  }
+  const [payloadB64, sigB64] = parts;
+  let payloadBuf;
+  let sigBuf;
+  try {
+    payloadBuf = fromBase64Url(payloadB64);
+    sigBuf = fromBase64Url(sigB64);
+  } catch {
+    return { valid: false, expired: false, readOnly: true, reason: 'بيانات كود التفعيل تالفة', payload: null };
+  }
+
+  let ok = false;
+  try {
+    ok = crypto.verify(null, Buffer.from(payloadB64, 'utf8'), getPublicKey(), sigBuf);
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    return { valid: false, expired: false, readOnly: true, reason: 'توقيع الرخصة غير صحيح أو تم التلاعب بها', payload: null };
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(payloadBuf.toString('utf8'));
+  } catch {
+    return { valid: false, expired: false, readOnly: true, reason: 'محتوى الرخصة غير صالح', payload: null };
+  }
+
+  if (payload.server_id && serverId && payload.server_id !== serverId) {
+    return {
+      valid: false,
+      expired: false,
+      readOnly: true,
+      reason: `هذه الرخصة مخصصة لسيرفر آخر (${payload.server_id})`,
+      payload,
+    };
+  }
+
+  if (payload.expires_at) {
+    const expMs = new Date(payload.expires_at).getTime();
+    if (!Number.isNaN(expMs) && Date.now() > expMs) {
+      return {
+        valid: false,
+        expired: true,
+        readOnly: true,
+        reason: `انتهت صلاحية الاشتراك في ${String(payload.expires_at).slice(0, 10)} — النظام في وضع القراءة فقط`,
+        payload,
+      };
+    }
+  }
+
+  return { valid: true, expired: false, readOnly: false, reason: 'رخصة مفعّلة وسارية', payload };
+}
+
+export function getLicenseStatus(db) {
+  const serverId = getServerId(db);
+  const row = db.prepare("SELECT value_json FROM app_settings WHERE key = 'license_key'").get();
+  let storedKey = process.env.LICENSE_KEY || '';
+  if (row) {
+    try {
+      const parsed = JSON.parse(row.value_json);
+      if (parsed?.key) storedKey = String(parsed.key);
+    } catch {
+      // ignore
+    }
+  }
+
+  const requireLicense = process.env.REQUIRE_LICENSE === 'true';
+  if (!storedKey) {
+    return {
+      server_id: serverId,
+      configured: false,
+      valid: !requireLicense,
+      expired: false,
+      read_only: requireLicense,
+      reason: requireLicense
+        ? 'يتطلب السيرفر كود تفعيل صادر من المالك — النظام في وضع القراءة فقط'
+        : 'وضع التشغيل بدون اشتراط رخصة (غير مفعّل)',
+      company_name: '',
+      plan: 'none',
+      expires_at: null,
+      max_users: 0,
+    };
+  }
+
+  const result = verifyLicenseKey(storedKey, serverId);
+  return {
+    server_id: serverId,
+    configured: true,
+    valid: result.valid,
+    expired: result.expired,
+    read_only: result.readOnly,
+    reason: result.reason,
+    company_name: result.payload?.company || '',
+    plan: result.payload?.plan || 'custom',
+    expires_at: result.payload?.expires_at || null,
+    max_users: Number(result.payload?.max_users || 0),
+    issued_at: result.payload?.issued_at || null,
+  };
+}
+
+export function saveLicenseKey(db, rawKey) {
+  const serverId = getServerId(db);
+  const check = verifyLicenseKey(rawKey, serverId);
+  if (!check.valid) {
+    return { saved: false, status: { server_id: serverId, valid: false, expired: check.expired, read_only: true, reason: check.reason } };
+  }
+  db.prepare(`
+    INSERT INTO app_settings (key, value_json, updated_at)
+    VALUES ('license_key', ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+  `).run(JSON.stringify({ key: String(rawKey).trim() }), nowIso());
+  return { saved: true, status: getLicenseStatus(db) };
+}
