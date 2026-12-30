@@ -642,3 +642,65 @@ test('v2.9.0: internal requests visibility scoping and approve/reject notificati
   const afterRejNotifs = await api('/api/notifications', { token: agentToken });
   assert.ok(afterRejNotifs.data.notifications.some((n) => n.reference_id === reqId && n.title.includes('تم رفض طلبك')));
 });
+
+test('v2.10.0: shared attendance/leave schedule grid and multi-day leave day editing before approval', async () => {
+  // Employee submits multi-day leave (scattered days)
+  const d1 = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const d2 = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+  const d3 = new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10);
+
+  const createdLeave = await api('/api/leaves', {
+    method: 'POST',
+    token: agentToken,
+    body: {
+      leave_type: 'annual',
+      reason: 'إجازة عائلية متفرقة',
+      selected_dates: [d1, d2, d3],
+    },
+  });
+  assert.equal(createdLeave.status, 201);
+  assert.deepEqual(createdLeave.data.leave.selected_dates, [d1, d2, d3]);
+  const leaveId = createdLeave.data.leave.id;
+
+  // Regular employee can view schedule grid (canEdit = false) and sees pending_leave
+  const empSchedule = await api('/api/attendance/schedule?days=7', { token: agentToken });
+  assert.equal(empSchedule.status, 200);
+  assert.equal(empSchedule.data.canEdit, false);
+  const khaledRow = empSchedule.data.rows.find((r) => r.id === 3);
+  assert.ok(khaledRow);
+  assert.equal(khaledRow.cells[d1].status, 'pending_leave');
+
+  // Regular employee cannot edit schedule cell directly
+  const deniedCell = await api('/api/attendance/schedule/cell', {
+    method: 'PUT',
+    token: agentToken,
+    body: { employee_id: 3, work_date: d1, status: 'present' },
+  });
+  assert.equal(deniedCell.status, 403);
+
+  // Manager approves ONLY d1 and d3 (modifies the requested days!)
+  const approved = await api(`/api/leaves/${leaveId}`, {
+    method: 'PATCH',
+    token: supervisorToken,
+    body: { status: 'approved', approved_dates: [d1, d3], review_note: 'تم تعديل الأيام حسب جدول الضغط' },
+  });
+  assert.equal(approved.status, 200);
+  assert.deepEqual(approved.data.leave.selected_dates, [d1, d3]);
+
+  // Schedule grid now shows 'leave' for d1 & d3, and 'none' for d2
+  const supSchedule = await api('/api/attendance/schedule?days=7', { token: supervisorToken });
+  assert.equal(supSchedule.data.canEdit, true);
+  const khaledAfter = supSchedule.data.rows.find((r) => r.id === 3);
+  assert.equal(khaledAfter.cells[d1].status, 'leave');
+  assert.equal(khaledAfter.cells[d2].status, 'none');
+  assert.equal(khaledAfter.cells[d3].status, 'leave');
+
+  // Manager edits cell directly (mark absent on d2)
+  const editedCell = await api('/api/attendance/schedule/cell', {
+    method: 'PUT',
+    token: supervisorToken,
+    body: { employee_id: 3, work_date: d2, status: 'absent', note: 'غياب بدون عذر' },
+  });
+  assert.equal(editedCell.status, 200);
+  assert.equal(editedCell.data.updated.status, 'absent');
+});

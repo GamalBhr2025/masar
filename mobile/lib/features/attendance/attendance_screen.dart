@@ -4,6 +4,7 @@ import '../../core/services/api_client.dart';
 import '../../core/services/location_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common_widgets.dart';
+import 'schedule_grid_tab.dart';
 
 class AttendanceScreen extends StatefulWidget {
   final MasarApiClient api;
@@ -343,12 +344,109 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     }
   }
 
-  Future<void> _reviewLeave(int id, String decision) async {
+  Future<void> _reviewLeave(LeaveRequest leave, String decision) async {
+    final noteCtrl = TextEditingController();
+    List<String>? approvedDates;
+
+    if (decision == 'approved') {
+      final candidateDays = leave.selectedDates.isNotEmpty
+          ? List<String>.from(leave.selectedDates)
+          : <String>[leave.startDate];
+      final picked = Set<String>.from(candidateDays);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: Text('مراجعة إجازة ${leave.employeeName}'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'يمكنك اعتماد كل الأيام المطلوبة أو تعديل الأيام بإلغاء تحديد أي يوم:',
+                    style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: candidateDays.map((day) {
+                      final isSelected = picked.contains(day);
+                      return FilterChip(
+                        label: Text(day, textDirection: TextDirection.ltr),
+                        selected: isSelected,
+                        selectedColor: AppColors.successSoft,
+                        checkmarkColor: AppColors.success,
+                        onSelected: (val) => setDialogState(() {
+                          if (val) {
+                            picked.add(day);
+                          } else {
+                            picked.remove(day);
+                          }
+                        }),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: noteCtrl,
+                    decoration: const InputDecoration(labelText: 'ملاحظة للموظف (اختياري)'),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: AppColors.success),
+                onPressed: picked.isEmpty ? null : () => Navigator.pop(ctx, true),
+                child: Text('موافقة (${picked.length} يوم)'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (confirmed != true) return;
+      approvedDates = picked.toList()..sort();
+    } else {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('رفض إجازة ${leave.employeeName}'),
+          content: TextField(
+            controller: noteCtrl,
+            decoration: const InputDecoration(labelText: 'سبب الرفض (اختياري)'),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('تأكيد الرفض'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+
     try {
-      await widget.api.reviewLeave(id, decision);
+      await widget.api.reviewLeave(
+        leave.id,
+        decision,
+        note: noteCtrl.text.trim(),
+        approvedDates: approvedDates,
+      );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(decision == 'approved' ? 'تمت الموافقة' : 'تم الرفض')),
+        SnackBar(
+          content: Text(
+            decision == 'approved'
+                ? 'تمت الموافقة على ${approvedDates?.length ?? 0} يوم وتحديث الجدول'
+                : 'تم رفض طلب الإجازة',
+          ),
+        ),
       );
       _load();
     } on ApiException catch (e) {
@@ -372,35 +470,36 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     final showLeaves = canViewAll
         ? widget.currentUser.departmentSettings.showLeaves
         : (widget.uiSettings.techShowLeaves && widget.currentUser.departmentSettings.showLeaves);
-    if (!showLeaves) {
-      return _loading && _records.isEmpty && _myHistory.isEmpty
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null && _records.isEmpty && _myHistory.isEmpty
-              ? ErrorBanner(message: _error!, onRetry: _load)
-              : _buildAttendanceTab();
-    }
 
     return DefaultTabController(
-      length: 2,
+      length: showLeaves ? 3 : 2,
       child: Column(
         children: [
-          const Material(
+          Material(
             color: AppColors.surface,
             child: TabBar(
               labelColor: AppColors.primary,
               indicatorColor: AppColors.primary,
               tabs: [
-                Tab(text: 'الحضور بالزون', icon: Icon(Icons.my_location_rounded, size: 20)),
-                Tab(text: 'الإجازات والأذونات', icon: Icon(Icons.event_available_outlined, size: 20)),
+                const Tab(text: 'الحضور بالزون', icon: Icon(Icons.my_location_rounded, size: 20)),
+                const Tab(text: 'الجدول', icon: Icon(Icons.calendar_view_week_rounded, size: 20)),
+                if (showLeaves)
+                  const Tab(text: 'الإجازات والأذونات', icon: Icon(Icons.event_available_outlined, size: 20)),
               ],
             ),
           ),
           Expanded(
-            child: _loading && _records.isEmpty && _leaves.isEmpty
+            child: _loading && _records.isEmpty && _myHistory.isEmpty && _leaves.isEmpty
                 ? const Center(child: CircularProgressIndicator())
-                : _error != null && _records.isEmpty
+                : _error != null && _records.isEmpty && _myHistory.isEmpty
                     ? ErrorBanner(message: _error!, onRetry: _load)
-                    : TabBarView(children: [_buildAttendanceTab(), _buildLeavesTab()]),
+                    : TabBarView(
+                        children: [
+                          _buildAttendanceTab(),
+                          ScheduleGridTab(api: widget.api),
+                          if (showLeaves) _buildLeavesTab(),
+                        ],
+                      ),
           ),
         ],
       ),
@@ -708,7 +807,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                             ],
                           ),
                           const SizedBox(height: 4),
-                          Text('${MasarLabels.leaveType(l.leaveType)} • ${l.startDate} إلى ${l.endDate}', style: const TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+                          Text(
+                            l.selectedDates.length > 1
+                                ? '${MasarLabels.leaveType(l.leaveType)} • ${l.selectedDates.length} أيام (${l.selectedDates.join("، ")})'
+                                : '${MasarLabels.leaveType(l.leaveType)} • ${l.selectedDates.isNotEmpty ? l.selectedDates.first : "${l.startDate} إلى ${l.endDate}"}',
+                            style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                          ),
                           const SizedBox(height: 4),
                           Text(l.reason),
                           if (widget.currentUser.can('approve_leaves') && l.status == 'pending') ...[
@@ -718,14 +822,14 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                                 Expanded(
                                   child: FilledButton(
                                     style: FilledButton.styleFrom(backgroundColor: AppColors.success),
-                                    onPressed: () => _reviewLeave(l.id, 'approved'),
-                                    child: const Text('موافقة'),
+                                    onPressed: () => _reviewLeave(l, 'approved'),
+                                    child: const Text('موافقة / تعديل الأيام'),
                                   ),
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: OutlinedButton(
-                                    onPressed: () => _reviewLeave(l.id, 'rejected'),
+                                    onPressed: () => _reviewLeave(l, 'rejected'),
                                     child: const Text('رفض', style: TextStyle(color: AppColors.danger)),
                                   ),
                                 ),
@@ -796,63 +900,100 @@ class _LeaveRequestSheet extends StatefulWidget {
 
 class _LeaveRequestSheetState extends State<_LeaveRequestSheet> {
   String _type = 'annual';
-  late final _startCtrl = TextEditingController(text: DateTime.now().toIso8601String().substring(0, 10));
-  late final _endCtrl = TextEditingController(text: DateTime.now().toIso8601String().substring(0, 10));
+  final Set<String> _selectedDates = {
+    DateTime.now().toIso8601String().substring(0, 10),
+  };
   final _reasonCtrl = TextEditingController();
   bool _saving = false;
 
+  late final List<DateTime> _upcomingDays = List.generate(
+    14,
+    (i) => DateTime.now().add(Duration(days: i)),
+  );
+
+  static String _iso(DateTime d) => d.toIso8601String().substring(0, 10);
+
+  static String _shortLabel(DateTime d) {
+    const names = ['ن', 'ث', 'ر', 'خ', 'ج', 'س', 'ح'];
+    final dayName = names[d.weekday - 1];
+    return '$dayName ${d.day}/${d.month}';
+  }
+
   @override
   void dispose() {
-    _startCtrl.dispose();
-    _endCtrl.dispose();
     _reasonCtrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final sorted = _selectedDates.toList()..sort();
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom + 16, left: 16, right: 16, top: 16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text('تقديم طلب إجازة', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            initialValue: _type,
-            decoration: const InputDecoration(labelText: 'نوع الطلب'),
-            items: ['annual', 'sick', 'emergency', 'permission']
-                .map((t) => DropdownMenuItem(value: t, child: Text(MasarLabels.leaveType(t))))
-                .toList(),
-            onChanged: (v) => setState(() => _type = v ?? 'annual'),
-          ),
-          const SizedBox(height: 10),
-          Row(children: [
-            Expanded(child: TextField(controller: _startCtrl, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'من'))),
-            const SizedBox(width: 8),
-            Expanded(child: TextField(controller: _endCtrl, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'إلى'))),
-          ]),
-          const SizedBox(height: 10),
-          TextField(controller: _reasonCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'السبب')),
-          const SizedBox(height: 14),
-          FilledButton(
-            onPressed: _saving
-                ? null
-                : () async {
-                    if (_reasonCtrl.text.trim().isEmpty) return;
-                    setState(() => _saving = true);
-                    await widget.api.createLeave({
-                      'leave_type': _type,
-                      'start_date': _startCtrl.text.trim(),
-                      'end_date': _endCtrl.text.trim(),
-                      'reason': _reasonCtrl.text.trim(),
-                    });
-                    if (context.mounted) Navigator.pop(context, true);
-                  },
-            child: const Text('إرسال الطلب'),
-          ),
-        ],
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('تقديم طلب إجازة', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: _type,
+              decoration: const InputDecoration(labelText: 'نوع الطلب'),
+              items: ['annual', 'sick', 'emergency', 'permission']
+                  .map((t) => DropdownMenuItem(value: t, child: Text(MasarLabels.leaveType(t))))
+                  .toList(),
+              onChanged: (v) => setState(() => _type = v ?? 'annual'),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'اختر يوماً أو أكثر (${_selectedDates.length} محدد):',
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: _upcomingDays.map((d) {
+                final iso = _iso(d);
+                final selected = _selectedDates.contains(iso);
+                return FilterChip(
+                  label: Text(_shortLabel(d)),
+                  selected: selected,
+                  selectedColor: AppColors.primarySoft,
+                  checkmarkColor: AppColors.primary,
+                  onSelected: (val) => setState(() {
+                    if (val) {
+                      _selectedDates.add(iso);
+                    } else if (_selectedDates.length > 1) {
+                      _selectedDates.remove(iso);
+                    }
+                  }),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
+            TextField(controller: _reasonCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'السبب')),
+            const SizedBox(height: 14),
+            FilledButton(
+              onPressed: _saving || sorted.isEmpty
+                  ? null
+                  : () async {
+                      if (_reasonCtrl.text.trim().isEmpty) return;
+                      setState(() => _saving = true);
+                      await widget.api.createLeave({
+                        'leave_type': _type,
+                        'start_date': sorted.first,
+                        'end_date': sorted.last,
+                        'selected_dates': sorted,
+                        'reason': _reasonCtrl.text.trim(),
+                      });
+                      if (context.mounted) Navigator.pop(context, true);
+                    },
+              child: Text('إرسال الطلب (${sorted.length} يوم)'),
+            ),
+          ],
+        ),
       ),
     );
   }

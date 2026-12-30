@@ -572,9 +572,41 @@ class MasarApiClient {
     return LeaveRequest.fromJson(data['leave'] as Map<String, dynamic>);
   }
 
-  Future<LeaveRequest> reviewLeave(int id, String status, {String note = ''}) async {
-    if (_demo != null) return _demo!.reviewLeave(id, status, note);
-    final data = await _request('PATCH', '/api/leaves/$id', body: {'status': status, 'review_note': note});
+  Future<Map<String, dynamic>> getAttendanceSchedule({String? startDate, int days = 7}) async {
+    if (_demo != null) return _demo!.getAttendanceSchedule(startDate: startDate, days: days);
+    final query = <String, String>{'days': '$days'};
+    if (startDate != null && startDate.isNotEmpty) query['start_date'] = startDate;
+    return _request('GET', '/api/attendance/schedule', query: query);
+  }
+
+  Future<String> updateScheduleCell({
+    required int employeeId,
+    required String workDate,
+    required String status,
+    String note = '',
+  }) async {
+    if (_demo != null) {
+      return _demo!.updateScheduleCell(
+        employeeId: employeeId,
+        workDate: workDate,
+        status: status,
+        note: note,
+      );
+    }
+    final data = await _request('PUT', '/api/attendance/schedule/cell', body: {
+      'employee_id': employeeId,
+      'work_date': workDate,
+      'status': status,
+      'note': note,
+    });
+    return (data['message'] as String?) ?? 'تم تحديث الجدول';
+  }
+
+  Future<LeaveRequest> reviewLeave(int id, String status, {String note = '', List<String>? approvedDates}) async {
+    if (_demo != null) return _demo!.reviewLeave(id, status, note, approvedDates: approvedDates);
+    final body = <String, dynamic>{'status': status, 'review_note': note};
+    if (approvedDates != null) body['approved_dates'] = approvedDates;
+    final data = await _request('PATCH', '/api/leaves/$id', body: body);
     return LeaveRequest.fromJson(data['leave'] as Map<String, dynamic>);
   }
 

@@ -1799,16 +1799,99 @@ class MasarDemoBackend {
 
   List<LeaveRequest> getLeaves() => _leaves.map(LeaveRequest.fromJson).toList();
 
+  Map<String, dynamic> getAttendanceSchedule({String? startDate, int days = 7}) {
+    final start = startDate != null
+        ? DateTime.parse('${startDate.substring(0, 10)}T00:00:00Z')
+        : DateTime.now();
+    final dates = List.generate(
+      days.clamp(1, 14),
+      (i) => start.add(Duration(days: i)).toIso8601String().substring(0, 10),
+    );
+    final u = currentUser;
+    final canEdit = u != null && (u.isManager || u.can('approve_leaves'));
+
+    final rows = _employees.where((e) => e.role != 'client').map((emp) {
+      final cells = <String, Map<String, dynamic>>{};
+      for (final dt in dates) {
+        final rec = _attendance
+            .where((a) => a['employee_id'] == emp.id && a['work_date'] == dt)
+            .firstOrNull;
+        if (rec != null) {
+          cells[dt] = {'status': rec['status'], 'note': canEdit ? (rec['notes'] ?? '') : ''};
+        } else {
+          final hasPending = _leaves.any((l) {
+            if (l['employee_id'] != emp.id || l['status'] != 'pending') return false;
+            final sDates = (l['selected_dates'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [];
+            if (sDates.isNotEmpty) return sDates.contains(dt);
+            return dt.compareTo(l['start_date'] as String) >= 0 && dt.compareTo(l['end_date'] as String) <= 0;
+          });
+          cells[dt] = {'status': hasPending ? 'pending_leave' : 'none', 'note': ''};
+        }
+      }
+      return {
+        'id': emp.id,
+        'full_name': emp.fullName,
+        'job_title': emp.jobTitle,
+        'avatar_color': emp.avatarColor,
+        'department_name': emp.departmentName ?? '',
+        'cells': cells,
+      };
+    }).toList();
+
+    return {'dates': dates, 'canEdit': canEdit, 'rows': rows};
+  }
+
+  String updateScheduleCell({
+    required int employeeId,
+    required String workDate,
+    required String status,
+    String note = '',
+  }) {
+    final emp = _employees.where((e) => e.id == employeeId).firstOrNull;
+    final idx = _attendance.indexWhere((a) => a['employee_id'] == employeeId && a['work_date'] == workDate);
+    final nextRec = <String, dynamic>{
+      'id': idx >= 0 ? _attendance[idx]['id'] : _attendance.length + 1,
+      'employee_id': employeeId,
+      'employee_name': emp?.fullName ?? 'موظف',
+      'job_title': emp?.jobTitle ?? '',
+      'avatar_color': emp?.avatarColor ?? '#0F766E',
+      'work_date': workDate,
+      'check_in': idx >= 0 ? _attendance[idx]['check_in'] : null,
+      'check_out': idx >= 0 ? _attendance[idx]['check_out'] : null,
+      'status': status,
+      'work_minutes': 0,
+      'within_zone': true,
+      'approval_status': 'approved',
+      'notes': note,
+    };
+    if (idx >= 0) {
+      _attendance[idx] = nextRec;
+    } else {
+      _attendance = [..._attendance, nextRec];
+    }
+    return 'تم تحديث حالة اليوم ($workDate) في الجدول بنجاح';
+  }
+
   LeaveRequest createLeave(Map<String, dynamic> p) {
     final u = currentUser ?? _employees.first;
+    final selected = (p['selected_dates'] as List<dynamic>?)
+            ?.map((e) => e.toString().substring(0, 10))
+            .toSet()
+            .toList() ??
+        <String>[];
+    selected.sort();
+    final start = selected.isNotEmpty ? selected.first : (p['start_date'] ?? DateTime.now().toIso8601String().substring(0, 10)).toString();
+    final end = selected.isNotEmpty ? selected.last : (p['end_date'] ?? start).toString();
+    final finalDates = selected.isNotEmpty ? selected : [start];
     final raw = <String, dynamic>{
       'id': _nextLeaveId++,
       'employee_id': u.id,
       'employee_name': u.fullName,
       'department_name': u.departmentName ?? 'الدعم الفني والصيانة',
       'leave_type': p['leave_type'],
-      'start_date': p['start_date'],
-      'end_date': p['end_date'],
+      'start_date': start,
+      'end_date': end,
+      'selected_dates': finalDates,
       'reason': p['reason'],
       'status': 'pending',
       'reviewer_name': null,
@@ -1818,13 +1901,31 @@ class MasarDemoBackend {
     return LeaveRequest.fromJson(raw);
   }
 
-  LeaveRequest reviewLeave(int id, String status, String note) {
+  LeaveRequest reviewLeave(int id, String status, String note, {List<String>? approvedDates}) {
     final idx = _leaves.indexWhere((l) => l['id'] == id);
     final copy = Map<String, dynamic>.from(_leaves[idx]);
+    final prevDates = (copy['selected_dates'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [copy['start_date'] as String];
+    final finalDates = (status == 'approved' && approvedDates != null && approvedDates.isNotEmpty)
+        ? (List<String>.from(approvedDates)..sort())
+        : prevDates;
     copy['status'] = status;
+    copy['start_date'] = finalDates.first;
+    copy['end_date'] = finalDates.last;
+    copy['selected_dates'] = finalDates;
     copy['review_note'] = note;
     copy['reviewer_name'] = currentUser?.fullName ?? 'المدير';
     _leaves[idx] = copy;
+
+    if (status == 'approved') {
+      for (final dt in finalDates) {
+        updateScheduleCell(
+          employeeId: copy['employee_id'] as int,
+          workDate: dt,
+          status: 'leave',
+          note: 'إجازة معتمدة',
+        );
+      }
+    }
     return LeaveRequest.fromJson(copy);
   }
 

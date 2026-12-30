@@ -799,6 +799,7 @@ class LeaveRequest {
   final String leaveType;
   final String startDate;
   final String endDate;
+  final List<String> selectedDates;
   final String reason;
   final String status;
   final String? reviewerName;
@@ -812,25 +813,36 @@ class LeaveRequest {
     required this.leaveType,
     required this.startDate,
     required this.endDate,
+    this.selectedDates = const [],
     required this.reason,
     required this.status,
     this.reviewerName,
     required this.reviewNote,
   });
 
-  factory LeaveRequest.fromJson(Map<String, dynamic> j) => LeaveRequest(
-        id: j['id'] as int,
-        employeeId: j['employee_id'] as int,
-        employeeName: (j['employee_name'] ?? '') as String,
-        departmentName: (j['department_name'] ?? '') as String,
-        leaveType: (j['leave_type'] ?? 'annual') as String,
-        startDate: (j['start_date'] ?? '') as String,
-        endDate: (j['end_date'] ?? '') as String,
-        reason: (j['reason'] ?? '') as String,
-        status: (j['status'] ?? 'pending') as String,
-        reviewerName: j['reviewer_name'] as String?,
-        reviewNote: (j['review_note'] ?? '') as String,
-      );
+  factory LeaveRequest.fromJson(Map<String, dynamic> j) {
+    final sDate = (j['start_date'] ?? '') as String;
+    final rawDates = (j['selected_dates'] as List<dynamic>?)
+        ?.map((e) => e.toString())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    return LeaveRequest(
+      id: j['id'] as int,
+      employeeId: j['employee_id'] as int,
+      employeeName: (j['employee_name'] ?? '') as String,
+      departmentName: (j['department_name'] ?? '') as String,
+      leaveType: (j['leave_type'] ?? 'annual') as String,
+      startDate: sDate,
+      endDate: (j['end_date'] ?? '') as String,
+      selectedDates: (rawDates != null && rawDates.isNotEmpty)
+          ? rawDates
+          : (sDate.isNotEmpty ? [sDate] : const []),
+      reason: (j['reason'] ?? '') as String,
+      status: (j['status'] ?? 'pending') as String,
+      reviewerName: j['reviewer_name'] as String?,
+      reviewNote: (j['review_note'] ?? '') as String,
+    );
+  }
 }
 
 class InternalRequest {

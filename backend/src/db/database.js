@@ -350,6 +350,7 @@ export function migrate(db) {
   ensureColumn(db, 'attendance', 'reviewed_by', 'INTEGER');
   ensureColumn(db, 'attendance', 'review_note', "TEXT DEFAULT ''");
   ensureColumn(db, 'attendance', 'reviewed_at', 'TEXT');
+  ensureColumn(db, 'leave_requests', 'selected_dates_json', "TEXT DEFAULT '[]'");
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_employees_dept ON employees(department_id);

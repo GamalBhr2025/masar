@@ -78,8 +78,33 @@ class _HomeShellState extends State<HomeShell> {
         label: 'الرئيسية',
       ));
 
-      titles.add('المهام والتذاكر الميدانية');
-      pages.add(TicketsScreen(api: widget.api, currentUser: user));
+      titles.add('المهام والطلبات الداخلية');
+      pages.add(
+        DefaultTabController(
+          length: 2,
+          child: Column(
+            children: [
+              const Material(
+                color: Colors.white,
+                child: TabBar(
+                  tabs: [
+                    Tab(text: 'المهام الميدانية', icon: Icon(Icons.assignment_outlined, size: 18)),
+                    Tab(text: 'الطلبات الداخلية', icon: Icon(Icons.swap_horiz_rounded, size: 18)),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: TabBarView(
+                  children: [
+                    TicketsScreen(api: widget.api, currentUser: user),
+                    InternalRequestsScreen(api: widget.api, currentUser: user),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
       destinations.add(const NavigationDestination(
         icon: Icon(Icons.assignment_outlined),
         selectedIcon: Icon(Icons.assignment_rounded),

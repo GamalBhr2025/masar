@@ -22,6 +22,11 @@ void main() {
     expect(find.text('الحضور'), findsOneWidget);
     expect(find.text('المزيد'), findsOneWidget);
 
+    await tester.tap(find.text('المهام'));
+    await tester.pumpAndSettle();
+    expect(find.text('المهام الميدانية'), findsOneWidget);
+    expect(find.text('الطلبات الداخلية'), findsOneWidget);
+
     await tester.tap(find.text('الخريطة'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
@@ -79,6 +84,7 @@ void main() {
 
     await tester.tap(find.text('حضوري'));
     await tester.pumpAndSettle();
+    expect(find.text('الجدول'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('أوقات حضوري وانصرافي'),
       200,

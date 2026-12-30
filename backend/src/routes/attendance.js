@@ -394,12 +394,114 @@ export function registerAttendanceRoutes(router) {
     sendJson(ctx.res, 200, { record, message: 'تم تسجيل الانصراف بنجاح' });
   });
 
+  // Shared Attendance & Leave Schedule Grid (visible to all company employees)
+  router.get('/api/attendance/schedule', requireAuth, (ctx) => {
+    const startStr = ctx.query.start_date || todayIsoDate();
+    const daysCount = Math.max(1, Math.min(14, Number(ctx.query.days || 7)));
+    const startDate = new Date(`${startStr}T00:00:00.000Z`);
+    const dates = [];
+    for (let i = 0; i < daysCount; i++) {
+      const d = new Date(startDate.getTime() + i * 86_400_000);
+      dates.push(d.toISOString().slice(0, 10));
+    }
+
+    const isMgr = ctx.user.role === 'admin' || ctx.user.role === 'supervisor' || hasPermission(ctx.user, 'approve_leaves');
+    const employees = ctx.db
+      .prepare(`
+        SELECT e.id, e.full_name, e.job_title, e.avatar_color, d.name AS department_name
+        FROM employees e
+        LEFT JOIN departments d ON d.id = e.department_id
+        WHERE e.role != 'client' AND e.status != 'inactive'
+        ORDER BY e.id ASC
+      `)
+      .all();
+
+    const minDate = dates[0];
+    const maxDate = dates[dates.length - 1];
+    const attRows = ctx.db
+      .prepare('SELECT employee_id, work_date, status, notes FROM attendance WHERE work_date >= ? AND work_date <= ?')
+      .all(minDate, maxDate);
+    const attMap = new Map();
+    for (const r of attRows) {
+      attMap.set(`${r.employee_id}_${r.work_date}`, r);
+    }
+
+    const pendingLeaves = ctx.db
+      .prepare("SELECT employee_id, start_date, end_date, selected_dates_json FROM leave_requests WHERE status = 'pending'")
+      .all();
+    const pendingSet = new Set();
+    for (const pl of pendingLeaves) {
+      let arr = [];
+      try { arr = JSON.parse(pl.selected_dates_json || '[]'); } catch { arr = []; }
+      if (Array.isArray(arr) && arr.length > 0) {
+        for (const dt of arr) pendingSet.add(`${pl.employee_id}_${dt}`);
+      } else {
+        for (const dt of dates) {
+          if (dt >= pl.start_date && dt <= pl.end_date) pendingSet.add(`${pl.employee_id}_${dt}`);
+        }
+      }
+    }
+
+    const rows = employees.map((emp) => {
+      const cells = {};
+      for (const dt of dates) {
+        const rec = attMap.get(`${emp.id}_${dt}`);
+        if (rec) {
+          cells[dt] = { status: rec.status, note: isMgr ? (rec.notes || '') : '' };
+        } else if (pendingSet.has(`${emp.id}_${dt}`)) {
+          cells[dt] = { status: 'pending_leave', note: '' };
+        } else {
+          cells[dt] = { status: 'none', note: '' };
+        }
+      }
+      return { ...emp, cells };
+    });
+
+    sendJson(ctx.res, 200, {
+      dates,
+      canEdit: isMgr,
+      rows,
+    });
+  });
+
+  router.put('/api/attendance/schedule/cell', requireAuth, async (ctx) => {
+    const canEdit = ctx.user.role === 'admin' || ctx.user.role === 'supervisor' || hasPermission(ctx.user, 'approve_leaves');
+    if (!canEdit) {
+      throw new HttpError(403, 'فقط المديرون يمكنهم تعديل جدول الحضور والإجازات');
+    }
+    const body = await readJsonBody(ctx.req);
+    requireFields(body, ['employee_id', 'work_date', 'status']);
+    const allowed = ['present', 'late', 'absent', 'leave'];
+    if (!allowed.includes(body.status)) {
+      throw new HttpError(400, 'حالة اليوم غير صالحة');
+    }
+    const empId = Number(body.employee_id);
+    const workDate = String(body.work_date).slice(0, 10);
+    const note = String(body.note || '').trim();
+
+    ctx.db
+      .prepare(`
+        INSERT INTO attendance (employee_id, work_date, status, work_minutes, within_zone, approval_status, notes)
+        VALUES (?, ?, ?, 0, 1, 'approved', ?)
+        ON CONFLICT(employee_id, work_date) DO UPDATE SET
+          status = excluded.status,
+          approval_status = 'approved',
+          notes = excluded.notes
+      `)
+      .run(empId, workDate, body.status, note);
+
+    sendJson(ctx.res, 200, {
+      updated: { employee_id: empId, work_date: workDate, status: body.status, note },
+      message: 'تم تحديث حالة اليوم في الجدول بنجاح',
+    });
+  });
+
   router.get('/api/leaves', requireAuth, (ctx) => {
     const { status } = ctx.query;
     const clauses = [];
     const params = [];
 
-    if (ctx.user.role === 'agent') {
+    if (ctx.user.role === 'agent' && !hasPermission(ctx.user, 'approve_leaves')) {
       clauses.push('l.employee_id = ?');
       params.push(ctx.user.id);
     }
@@ -420,32 +522,47 @@ export function registerAttendanceRoutes(router) {
         ${whereSql}
         ORDER BY CASE l.status WHEN 'pending' THEN 1 WHEN 'approved' THEN 2 ELSE 3 END, l.created_at DESC
       `)
-      .all(...params);
+      .all(...params)
+      .map((l) => {
+        let dates = [];
+        try { dates = JSON.parse(l.selected_dates_json || '[]'); } catch { dates = []; }
+        return { ...l, selected_dates: Array.isArray(dates) ? dates : [] };
+      });
 
     sendJson(ctx.res, 200, { leaves });
   });
 
   router.post('/api/leaves', requireAuth, async (ctx) => {
     const body = await readJsonBody(ctx.req);
-    requireFields(body, ['leave_type', 'start_date', 'end_date', 'reason']);
+    requireFields(body, ['leave_type', 'reason']);
 
     if (!['annual', 'sick', 'emergency', 'permission'].includes(body.leave_type)) {
       throw new HttpError(400, 'نوع الإجازة غير صالح');
     }
-    if (body.end_date < body.start_date) {
+
+    let selectedDates = Array.isArray(body.selected_dates)
+      ? [...new Set(body.selected_dates.map((d) => String(d).slice(0, 10)).filter(Boolean))].sort()
+      : [];
+    const startDate = selectedDates.length > 0 ? selectedDates[0] : String(body.start_date || todayIsoDate());
+    const endDate = selectedDates.length > 0 ? selectedDates[selectedDates.length - 1] : String(body.end_date || startDate);
+    if (selectedDates.length === 0) selectedDates = [startDate];
+
+    if (endDate < startDate) {
       throw new HttpError(400, 'تاريخ النهاية يجب أن يكون بعد تاريخ البداية أو مساوياً له');
     }
 
     const info = ctx.db
       .prepare(`
-        INSERT INTO leave_requests (employee_id, leave_type, start_date, end_date, reason, status, created_at)
-        VALUES (?, ?, ?, ?, ?, 'pending', ?)
+        INSERT INTO leave_requests
+          (employee_id, leave_type, start_date, end_date, selected_dates_json, reason, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
       `)
       .run(
         ctx.user.id,
         body.leave_type,
-        body.start_date,
-        body.end_date,
+        startDate,
+        endDate,
+        JSON.stringify(selectedDates),
         String(body.reason).trim(),
         nowIso()
       );
@@ -458,7 +575,7 @@ export function registerAttendanceRoutes(router) {
       createNotification(ctx.db, {
         employeeId: m.id,
         title: 'طلب إجازة جديد بانتظار المراجعة',
-        body: `${ctx.user.full_name}: ${body.start_date} إلى ${body.end_date}`,
+        body: `${ctx.user.full_name}: ${selectedDates.join('، ')}`,
         kind: 'leave',
         referenceId: newId,
       });
@@ -474,7 +591,7 @@ export function registerAttendanceRoutes(router) {
       `)
       .get(newId);
 
-    sendJson(ctx.res, 201, { leave });
+    sendJson(ctx.res, 201, { leave: { ...leave, selected_dates: selectedDates } });
   });
 
   router.patch('/api/leaves/:id', requireAuth, requirePermission('approve_leaves'), async (ctx) => {
@@ -488,19 +605,57 @@ export function registerAttendanceRoutes(router) {
       throw new HttpError(400, 'قرار المراجعة غير صالح');
     }
 
+    let existingDates = [];
+    try { existingDates = JSON.parse(existing.selected_dates_json || '[]'); } catch { existingDates = []; }
+    if (!Array.isArray(existingDates) || existingDates.length === 0) {
+      existingDates = [existing.start_date];
+    }
+
+    let finalDates = existingDates;
+    if (body.status === 'approved' && Array.isArray(body.approved_dates) && body.approved_dates.length > 0) {
+      finalDates = [...new Set(body.approved_dates.map((d) => String(d).slice(0, 10)).filter(Boolean))].sort();
+    }
+    const nextStart = finalDates[0] || existing.start_date;
+    const nextEnd = finalDates[finalDates.length - 1] || existing.end_date;
+
     const now = nowIso();
     ctx.db
       .prepare(`
         UPDATE leave_requests
-        SET status = ?, reviewed_by = ?, review_note = ?, reviewed_at = ?
+        SET status = ?, start_date = ?, end_date = ?, selected_dates_json = ?,
+            reviewed_by = ?, review_note = ?, reviewed_at = ?
         WHERE id = ?
       `)
-      .run(body.status, ctx.user.id, String(body.review_note || '').trim(), now, id);
+      .run(
+        body.status,
+        nextStart,
+        nextEnd,
+        JSON.stringify(finalDates),
+        ctx.user.id,
+        String(body.review_note || '').trim(),
+        now,
+        id
+      );
+
+    // Automatically reflect approved leave days inside the shared Attendance & Leave Schedule Grid
+    if (body.status === 'approved') {
+      const upsertLeave = ctx.db.prepare(`
+        INSERT INTO attendance (employee_id, work_date, status, work_minutes, within_zone, approval_status, notes)
+        VALUES (?, ?, 'leave', 0, 1, 'approved', ?)
+        ON CONFLICT(employee_id, work_date) DO UPDATE SET
+          status = 'leave',
+          approval_status = 'approved',
+          notes = excluded.notes
+      `);
+      for (const dt of finalDates) {
+        upsertLeave.run(existing.employee_id, dt, `إجازة معتمدة`);
+      }
+    }
 
     createNotification(ctx.db, {
       employeeId: existing.employee_id,
       title: body.status === 'approved' ? 'تمت الموافقة على طلب الإجازة' : 'تم رفض طلب الإجازة',
-      body: body.review_note || `الفترة: ${existing.start_date} إلى ${existing.end_date}`,
+      body: body.review_note || `الأيام: ${finalDates.join('، ')}`,
       kind: 'leave',
       referenceId: id,
     });
@@ -515,6 +670,6 @@ export function registerAttendanceRoutes(router) {
       `)
       .get(id);
 
-    sendJson(ctx.res, 200, { leave: updated });
+    sendJson(ctx.res, 200, { leave: { ...updated, selected_dates: finalDates } });
   });
 }
