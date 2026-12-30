@@ -1706,7 +1706,22 @@ class MasarDemoBackend {
     return 'تم تسجيل الانصراف بنجاح';
   }
 
-  List<InternalRequest> getInternalRequests() => _internalRequests.map(InternalRequest.fromJson).toList();
+  bool _isRequestManager(Employee? u) {
+    if (u == null) return false;
+    if (u.isManager) return true;
+    return _departments.any((d) => d.managerId == u.id);
+  }
+
+  List<InternalRequest> getInternalRequests() {
+    final u = currentUser;
+    if (_isRequestManager(u)) {
+      return _internalRequests.map(InternalRequest.fromJson).toList();
+    }
+    return _internalRequests
+        .where((r) => r['created_by'] == u?.id || r['creator_name'] == u?.fullName)
+        .map(InternalRequest.fromJson)
+        .toList();
+  }
 
   InternalRequest createInternalRequest(Map<String, dynamic> p) {
     final fromD = _departments.where((d) => d.id == p['from_department_id']).firstOrNull;
@@ -1723,6 +1738,7 @@ class MasarDemoBackend {
       'from_department_name': fromD?.name ?? '',
       'to_department_id': toD?.id,
       'to_department_name': toD?.name ?? '',
+      'created_by': currentUser?.id,
       'creator_name': currentUser?.fullName ?? 'موظف',
       'transfer_history': <Map<String, dynamic>>[],
       'resolution_note': '',
@@ -1732,11 +1748,32 @@ class MasarDemoBackend {
     return InternalRequest.fromJson(raw);
   }
 
-  InternalRequest updateInternalRequestStatus(int id, String status) {
+  InternalRequest updateInternalRequestStatus(int id, String status, {String resolutionNote = ''}) {
     final idx = _internalRequests.indexWhere((r) => r['id'] == id);
     final copy = Map<String, dynamic>.from(_internalRequests[idx]);
     copy['status'] = status;
+    if (resolutionNote.trim().isNotEmpty) copy['resolution_note'] = resolutionNote.trim();
     _internalRequests[idx] = copy;
+
+    if (status == 'fulfilled' || status == 'rejected') {
+      final approved = status == 'fulfilled';
+      _notifications = [
+        {
+          'id': _nextNotifId++,
+          'title': approved
+              ? 'تمت الموافقة على طلبك (${copy['request_number']})'
+              : 'تم رفض طلبك (${copy['request_number']})',
+          'body': resolutionNote.trim().isNotEmpty
+              ? resolutionNote.trim()
+              : (approved ? '${copy['title']}' : 'تم رفض الطلب من قِبل الإدارة.'),
+          'kind': 'request',
+          'reference_id': id,
+          'is_read': false,
+          'created_at': DateTime.now().toIso8601String(),
+        },
+        ..._notifications,
+      ];
+    }
     return InternalRequest.fromJson(copy);
   }
 

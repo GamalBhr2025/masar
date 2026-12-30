@@ -6,6 +6,7 @@ import '../more/more_screen.dart';
 import '../attendance/attendance_screen.dart';
 import '../client/client_home_screen.dart';
 import '../dashboard/dashboard_screen.dart';
+import '../departments/internal_requests_screen.dart';
 import '../map/tracking_map_screen.dart';
 import '../notifications/notifications_screen.dart';
 import '../tickets/tickets_screen.dart';
@@ -140,6 +141,14 @@ class _HomeShellState extends State<HomeShell> {
         ));
       }
 
+      titles.add('الطلبات الداخلية');
+      pages.add(InternalRequestsScreen(api: widget.api, currentUser: user));
+      destinations.add(const NavigationDestination(
+        icon: Icon(Icons.swap_horiz_rounded),
+        selectedIcon: Icon(Icons.swap_horiz_rounded),
+        label: 'الطلبات',
+      ));
+
       titles.add('حسابي وخدماتي');
       pages.add(
         MoreScreen(
@@ -166,6 +175,14 @@ class _HomeShellState extends State<HomeShell> {
           label: 'مهامي',
         ));
       }
+
+      titles.add('الطلبات الداخلية');
+      pages.add(InternalRequestsScreen(api: widget.api, currentUser: user));
+      destinations.add(const NavigationDestination(
+        icon: Icon(Icons.swap_horiz_rounded),
+        selectedIcon: Icon(Icons.swap_horiz_rounded),
+        label: 'الطلبات',
+      ));
 
       if (ui.techShowAttendance) {
         titles.add('حضوري وأوقات عملي');

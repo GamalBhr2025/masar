@@ -33,11 +33,25 @@ function loadRequest(db, id) {
   };
 }
 
+function isRequestManager(db, user) {
+  if (!user) return false;
+  if (user.role === 'admin' || user.role === 'supervisor') return true;
+  const managed = db.prepare('SELECT id FROM departments WHERE manager_id = ? LIMIT 1').get(user.id);
+  return Boolean(managed);
+}
+
 export function registerInternalRequestRoutes(router) {
   router.get('/api/internal-requests', requireAuth, (ctx) => {
     const { status, to_department_id } = ctx.query;
+    const isMgr = isRequestManager(ctx.db, ctx.user);
     const clauses = [];
     const params = [];
+
+    if (!isMgr) {
+      // Regular employees see ONLY their own submitted requests
+      clauses.push('r.created_by = ?');
+      params.push(ctx.user.id);
+    }
     if (status) {
       clauses.push('r.status = ?');
       params.push(status);
@@ -63,6 +77,7 @@ export function registerInternalRequestRoutes(router) {
       .all(...params);
 
     sendJson(ctx.res, 200, {
+      isManager: isMgr,
       requests: rows.map((r) => ({
         ...r,
         transfer_history: safeParseArray(r.transfer_history_json),
@@ -70,7 +85,7 @@ export function registerInternalRequestRoutes(router) {
     });
   });
 
-  router.post('/api/internal-requests', requireAuth, requirePermission('manage_internal_requests'), async (ctx) => {
+  router.post('/api/internal-requests', requireAuth, async (ctx) => {
     const body = await readJsonBody(ctx.req);
     requireFields(body, ['title', 'description', 'from_department_id', 'to_department_id']);
 
@@ -116,7 +131,10 @@ export function registerInternalRequestRoutes(router) {
     sendJson(ctx.res, 201, { request: loadRequest(ctx.db, newId) });
   });
 
-  router.patch('/api/internal-requests/:id', requireAuth, requirePermission('manage_internal_requests'), async (ctx) => {
+  router.patch('/api/internal-requests/:id', requireAuth, async (ctx) => {
+    if (!isRequestManager(ctx.db, ctx.user)) {
+      throw new HttpError(403, 'فقط المديرون ومديرو الأقسام يمكنهم الموافقة أو رفض الطلبات الداخلية');
+    }
     const id = Number(ctx.params.id);
     const existing = ctx.db.prepare('SELECT * FROM internal_requests WHERE id = ?').get(id);
     if (!existing) throw new HttpError(404, 'الطلب الداخلي غير موجود');
@@ -124,16 +142,20 @@ export function registerInternalRequestRoutes(router) {
     const body = await readJsonBody(ctx.req);
     const updates = [];
     const params = [];
+    let nextStatus = null;
+    const resolutionNote = body.resolution_note !== undefined ? String(body.resolution_note).trim() : '';
+
     if (body.status !== undefined) {
       if (!['pending', 'in_progress', 'transferred', 'fulfilled', 'rejected'].includes(body.status)) {
         throw new HttpError(400, 'حالة الطلب غير صالحة');
       }
+      nextStatus = body.status;
       updates.push('status = ?');
       params.push(body.status);
     }
     if (body.resolution_note !== undefined) {
       updates.push('resolution_note = ?');
-      params.push(String(body.resolution_note).trim());
+      params.push(resolutionNote);
     }
     if (updates.length === 0) throw new HttpError(400, 'لا توجد تغييرات للحفظ');
 
@@ -141,10 +163,27 @@ export function registerInternalRequestRoutes(router) {
     params.push(nowIso(), id);
     ctx.db.prepare(`UPDATE internal_requests SET ${updates.join(', ')} WHERE id = ?`).run(...params);
 
+    // Notify requester ONLY on approval ('fulfilled') or rejection ('rejected')
+    if (existing.created_by && (nextStatus === 'fulfilled' || nextStatus === 'rejected')) {
+      const approved = nextStatus === 'fulfilled';
+      createNotification(ctx.db, {
+        employeeId: existing.created_by,
+        title: approved
+          ? `تمت الموافقة على طلبك (${existing.request_number})`
+          : `تم رفض طلبك (${existing.request_number})`,
+        body: resolutionNote || (approved ? existing.title : 'تم رفض الطلب من قِبل الإدارة.'),
+        kind: 'request',
+        referenceId: id,
+      });
+    }
+
     sendJson(ctx.res, 200, { request: loadRequest(ctx.db, id) });
   });
 
-  router.post('/api/internal-requests/:id/transfer', requireAuth, requirePermission('manage_internal_requests'), async (ctx) => {
+  router.post('/api/internal-requests/:id/transfer', requireAuth, async (ctx) => {
+    if (!isRequestManager(ctx.db, ctx.user)) {
+      throw new HttpError(403, 'فقط المديرون ومديرو الأقسام يمكنهم تحويل الطلبات الداخلية');
+    }
     const id = Number(ctx.params.id);
     const existing = ctx.db.prepare('SELECT * FROM internal_requests WHERE id = ?').get(id);
     if (!existing) throw new HttpError(404, 'الطلب الداخلي غير موجود');
@@ -175,6 +214,7 @@ export function registerInternalRequestRoutes(router) {
       `)
       .run(toDeptId, JSON.stringify(history), now, id);
 
+    // Notify ONLY target department manager (do NOT notify regular requester on internal transfer)
     if (toDept.manager_id && toDept.manager_id !== ctx.user.id) {
       createNotification(ctx.db, {
         employeeId: toDept.manager_id,

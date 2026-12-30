@@ -65,10 +65,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('مهامي اليومية'), findsOneWidget);
+    expect(find.text('الطلبات'), findsOneWidget);
     expect(find.text('حضوري'), findsOneWidget);
     expect(find.text('حسابي'), findsOneWidget);
     expect(find.text('الخريطة'), findsNothing);
     expect(find.text('الرئيسية'), findsNothing);
+
+    await tester.tap(find.text('الطلبات'));
+    await tester.pumpAndSettle();
+    expect(find.text('سجل طلباتي الخاصة فقط'), findsOneWidget);
+    expect(find.text('موافقة'), findsNothing);
+    expect(find.text('تحويل لقسم'), findsNothing);
 
     await tester.tap(find.text('حضوري'));
     await tester.pumpAndSettle();

@@ -540,9 +540,12 @@ class MasarApiClient {
     return InternalRequest.fromJson(data['request'] as Map<String, dynamic>);
   }
 
-  Future<InternalRequest> updateInternalRequestStatus(int id, String status) async {
-    if (_demo != null) return _demo!.updateInternalRequestStatus(id, status);
-    final data = await _request('PATCH', '/api/internal-requests/$id', body: {'status': status});
+  Future<InternalRequest> updateInternalRequestStatus(int id, String status, {String resolutionNote = ''}) async {
+    if (_demo != null) return _demo!.updateInternalRequestStatus(id, status, resolutionNote: resolutionNote);
+    final data = await _request('PATCH', '/api/internal-requests/$id', body: {
+      'status': status,
+      if (resolutionNote.trim().isNotEmpty) 'resolution_note': resolutionNote.trim(),
+    });
     return InternalRequest.fromJson(data['request'] as Map<String, dynamic>);
   }
 

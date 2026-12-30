@@ -583,3 +583,62 @@ test('v2.8.0: client portal ticket with compressed photo, media stats, backup ma
   assert.equal(notifyRes.status, 200);
   assert.ok(notifyRes.data.expiringCount >= 1);
 });
+
+test('v2.9.0: internal requests visibility scoping and approve/reject notifications only', async () => {
+  // Regular employee (agent id 3 — NOT a department manager) creates a request
+  const ownReq = await api('/api/internal-requests', {
+    method: 'POST',
+    token: agentToken,
+    body: {
+      title: 'طلب كابل شبكة للمهندس خالد',
+      description: 'كابل CAT6 بطول 10 متر',
+      request_type: 'spare_part',
+      from_department_id: 1,
+      to_department_id: 3,
+    },
+  });
+  assert.equal(ownReq.status, 201);
+  const reqId = ownReq.data.request.id;
+
+  // Agent sees ONLY own request (not others' requests)
+  const agentList = await api('/api/internal-requests', { token: agentToken });
+  assert.equal(agentList.status, 200);
+  assert.equal(agentList.data.isManager, false);
+  assert.ok(agentList.data.requests.every((r) => r.created_by === 3));
+  assert.ok(agentList.data.requests.some((r) => r.id === reqId));
+
+  // Agent cannot approve/reject or transfer
+  const deniedApprove = await api(`/api/internal-requests/${reqId}`, {
+    method: 'PATCH',
+    token: agentToken,
+    body: { status: 'fulfilled' },
+  });
+  assert.equal(deniedApprove.status, 403);
+
+  // Supervisor transfers request -> NO notification to agent
+  const beforeNotifs = await api('/api/notifications', { token: agentToken });
+  const beforeCount = beforeNotifs.data.notifications.filter((n) => n.reference_id === reqId && n.kind === 'request').length;
+
+  const moved = await api(`/api/internal-requests/${reqId}/transfer`, {
+    method: 'POST',
+    token: supervisorToken,
+    body: { to_department_id: 2, reason: 'للمراجعة الفنية' },
+  });
+  assert.equal(moved.status, 200);
+
+  const afterTransferNotifs = await api('/api/notifications', { token: agentToken });
+  const afterTransferCount = afterTransferNotifs.data.notifications.filter((n) => n.reference_id === reqId && n.kind === 'request').length;
+  assert.equal(afterTransferCount, beforeCount);
+
+  // Supervisor rejects request (with optional reason empty) -> agent IS notified
+  const rejected = await api(`/api/internal-requests/${reqId}`, {
+    method: 'PATCH',
+    token: supervisorToken,
+    body: { status: 'rejected', resolution_note: '' },
+  });
+  assert.equal(rejected.status, 200);
+  assert.equal(rejected.data.request.status, 'rejected');
+
+  const afterRejNotifs = await api('/api/notifications', { token: agentToken });
+  assert.ok(afterRejNotifs.data.notifications.some((n) => n.reference_id === reqId && n.title.includes('تم رفض طلبك')));
+});
