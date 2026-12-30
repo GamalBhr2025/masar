@@ -804,3 +804,94 @@ test('v2.11.0: monthly bulk-fill schedule, late arrival request, and peer-first 
   assert.equal(colRow.cells[dSwap2].status, 'work');
 });
 
+test('v2.14.0: expected duration, multi-visit tracking, completed filter, points leaderboard, and escalating penalties', async () => {
+  // Create task with expected_minutes = 120
+  const created = await api('/api/tickets', {
+    method: 'POST',
+    token: supervisorToken,
+    body: {
+      title: 'صيانة متعددة الزيارات',
+      description: 'مهمة تحتاج زيارتين',
+      requester_name: 'عميل اختبار',
+      priority: 'high',
+      assignee_id: 3,
+      expected_minutes: 120,
+    },
+  });
+  assert.equal(created.status, 201);
+  const tid = created.data.ticket.id;
+  assert.equal(created.data.ticket.expected_minutes, 120);
+
+  // Visit 1: start then continue_later
+  const v1Start = await api(`/api/tickets/${tid}/visits`, {
+    method: 'POST',
+    token: agentToken,
+    body: { action: 'start_visit' },
+  });
+  assert.equal(v1Start.status, 201);
+  assert.equal(v1Start.data.visit.visit_number, 1);
+
+  const v1End = await api(`/api/tickets/${tid}/visits`, {
+    method: 'POST',
+    token: agentToken,
+    body: { action: 'continue_later', duration_minutes: 45, postpone_reason: 'انتظار قطعة غيار', next_visit_at: 'غداً 10:00' },
+  });
+  assert.equal(v1End.status, 200);
+  assert.equal(v1End.data.visits_count, 1);
+
+  // Visit 2: start then complete_final
+  await api(`/api/tickets/${tid}/visits`, { method: 'POST', token: agentToken, body: { action: 'start_visit' } });
+  const v2End = await api(`/api/tickets/${tid}/visits`, {
+    method: 'POST',
+    token: agentToken,
+    body: { action: 'complete_final', duration_minutes: 40 },
+  });
+  assert.equal(v2End.status, 200);
+  assert.equal(v2End.data.visits_count, 2);
+
+  const visits = await api(`/api/tickets/${tid}/visits`, { token: supervisorToken });
+  assert.equal(visits.status, 200);
+  assert.equal(visits.data.visits.length, 2);
+  assert.equal(visits.data.total_minutes, 85);
+
+  // Completed tasks archive filter
+  const completedList = await api('/api/tickets?completed_only=true&assignee_id=3', { token: supervisorToken });
+  assert.equal(completedList.status, 200);
+  assert.ok(completedList.data.tickets.some((t) => t.id === tid));
+
+  // Penalty 1 & repeating Penalty 2 (linked + escalating)
+  const p1 = await api('/api/evaluations/penalties', {
+    method: 'POST',
+    token: adminToken,
+    body: { employee_id: 3, reason_code: 'repeated_late', reason_label: 'تأخير متكرر', note: 'تأخر أول مرة' },
+  });
+  assert.equal(p1.status, 201);
+  assert.equal(p1.data.penalty.repeat_count, 1);
+  assert.equal(p1.data.penalty.points_deducted, 5);
+
+  const checkRepeat = await api('/api/evaluations/penalties/3?reason_code=repeated_late', { token: adminToken });
+  assert.equal(checkRepeat.status, 200);
+  assert.equal(checkRepeat.data.next_repeat_number, 2);
+  assert.equal(checkRepeat.data.suggested_deduction, 10);
+
+  const p2 = await api('/api/evaluations/penalties', {
+    method: 'POST',
+    token: adminToken,
+    body: { employee_id: 3, reason_code: 'repeated_late', reason_label: 'تأخير متكرر', note: 'تأخر ثاني مرة' },
+  });
+  assert.equal(p2.status, 201);
+  assert.equal(p2.data.penalty.repeat_count, 2);
+  assert.equal(p2.data.penalty.points_deducted, 10);
+  assert.equal(p2.data.penalty.parent_penalty_id, p1.data.penalty.id);
+
+  // Monthly points leaderboard includes agent 3 with penalty deduction
+  const lb = await api('/api/evaluations/points?period=month', { token: supervisorToken });
+  assert.equal(lb.status, 200);
+  const khaled = lb.data.leaderboard.find((e) => e.id === 3);
+  assert.ok(khaled);
+  assert.equal(khaled.manual_penalty_points, 15);
+  assert.ok(khaled.time_points >= 5);
+  assert.equal(khaled.grouped_penalties.find((g) => g.reason_code === 'repeated_late').count, 2);
+});
+
+

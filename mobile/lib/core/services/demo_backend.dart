@@ -1585,6 +1585,201 @@ class MasarDemoBackend {
     }).toList();
   }
 
+  final List<Map<String, dynamic>> _taskVisits = [];
+  final List<Map<String, dynamic>> _pointPenalties = [];
+
+  Map<String, dynamic> getTicketVisits(int ticketId) {
+    final visits = _taskVisits.where((v) => v['ticket_id'] == ticketId).toList();
+    final total = visits.fold<int>(0, (s, v) => s + ((v['duration_minutes'] as int?) ?? 0));
+    return {'visits': visits, 'total_minutes': total};
+  }
+
+  Map<String, dynamic> recordTicketVisit(
+    int ticketId, {
+    required String action,
+    int durationMinutes = 0,
+    String postponeReason = '',
+    String nextVisitAt = '',
+  }) {
+    final u = currentUser ?? _employees.first;
+    final now = DateTime.now().toIso8601String();
+    final existing = _taskVisits.where((v) => v['ticket_id'] == ticketId).toList();
+    final nextNum = existing.isEmpty ? 1 : (existing.last['visit_number'] as int) + 1;
+    final tIdx = _tickets.indexWhere((t) => t['id'] == ticketId);
+
+    if (action == 'start_visit') {
+      final visit = <String, dynamic>{
+        'id': _taskVisits.length + 1,
+        'ticket_id': ticketId,
+        'employee_id': u.id,
+        'employee_name': u.fullName,
+        'visit_number': nextNum,
+        'work_started_at': now,
+        'duration_minutes': 0,
+        'outcome': 'active',
+        'postpone_reason': '',
+        'next_visit_at': '',
+        'created_at': now,
+      };
+      _taskVisits.add(visit);
+      if (tIdx >= 0) {
+        _tickets[tIdx] = {..._tickets[tIdx], 'status': 'in_progress', 'field_status': 'work_started'};
+      }
+      return {'visit': visit, 'message': 'تم بدء الزيارة رقم #$nextNum'};
+    }
+
+    final isFinal = action == 'complete_final';
+    final outcome = isFinal ? 'completed' : 'continue_later';
+    Map<String, dynamic> saved;
+    if (existing.isNotEmpty && existing.last['outcome'] == 'active') {
+      final activeIdx = _taskVisits.lastIndexWhere((v) => v['ticket_id'] == ticketId && v['outcome'] == 'active');
+      saved = {
+        ..._taskVisits[activeIdx],
+        'completed_at': now,
+        'duration_minutes': durationMinutes > 0 ? durationMinutes : 25,
+        'outcome': outcome,
+        'postpone_reason': postponeReason,
+        'next_visit_at': nextVisitAt,
+      };
+      _taskVisits[activeIdx] = saved;
+    } else {
+      saved = {
+        'id': _taskVisits.length + 1,
+        'ticket_id': ticketId,
+        'employee_id': u.id,
+        'employee_name': u.fullName,
+        'visit_number': nextNum,
+        'work_started_at': now,
+        'completed_at': now,
+        'duration_minutes': durationMinutes > 0 ? durationMinutes : 30,
+        'outcome': outcome,
+        'postpone_reason': postponeReason,
+        'next_visit_at': nextVisitAt,
+        'created_at': now,
+      };
+      _taskVisits.add(saved);
+    }
+
+    if (tIdx >= 0) {
+      _tickets[tIdx] = {
+        ..._tickets[tIdx],
+        'status': isFinal ? 'resolved' : 'waiting',
+        'field_status': isFinal ? 'completed' : 'departed',
+      };
+    }
+    return {
+      'visit': saved,
+      'message': isFinal ? 'تم إنهاء المهمة نهائياً وإغلاق الزيارة' : 'تم تسجيل الزيارة ووضع المهمة بانتظار الاستكمال',
+    };
+  }
+
+  Map<String, dynamic> getPointsLeaderboard({String period = 'month', String? value}) {
+    final u = currentUser;
+    final isMgr = u == null || u.isManager || u.can('view_evaluations');
+    final now = DateTime.now();
+    final pv = value ?? (period == 'year' ? now.toIso8601String().substring(0, 4) : now.toIso8601String().substring(0, 7));
+
+    final emps = _employees.where((e) => e.role != 'client' && (isMgr || e.id == u.id)).toList();
+    final leaderboard = emps.map((emp) {
+      final done = _tickets.where((t) => t['assignee_id'] == emp.id && (t['status'] == 'resolved' || t['status'] == 'closed')).length;
+      final taskPts = done * 10;
+      final respPts = done * 5;
+      final timePts = done * 5;
+      final reps = _reports.where((r) => r['author_id'] == emp.id).length;
+      final repPts = reps * 3;
+      final rejs = _rejections.where((r) => r['employee_id'] == emp.id).length;
+      final rejPen = rejs * 3;
+      final attPresent = _attendance.where((a) => a['employee_id'] == emp.id && a['status'] == 'present').length;
+      final attLate = _attendance.where((a) => a['employee_id'] == emp.id && a['status'] == 'late').length;
+      final attAbsent = _attendance.where((a) => a['employee_id'] == emp.id && a['status'] == 'absent').length;
+      final attPts = attPresent * 3 - attLate * 2 - attAbsent * 5;
+
+      final pens = _pointPenalties.where((p) => p['employee_id'] == emp.id).toList();
+      final penPts = pens.fold<int>(0, (s, p) => s + ((p['points_deducted'] as int?) ?? 0));
+      final grouped = <String, Map<String, dynamic>>{};
+      for (final p in pens) {
+        final code = p['reason_code'] as String;
+        grouped.putIfAbsent(code, () => {'reason_code': code, 'reason_label': p['reason_label'], 'count': 0, 'total_deducted': 0});
+        grouped[code]!['count'] = (grouped[code]!['count'] as int) + 1;
+        grouped[code]!['total_deducted'] = (grouped[code]!['total_deducted'] as int) + ((p['points_deducted'] as int?) ?? 0);
+      }
+
+      return <String, dynamic>{
+        'id': emp.id,
+        'full_name': emp.fullName,
+        'job_title': emp.jobTitle,
+        'avatar_color': emp.avatarColor,
+        'department_name': emp.departmentName ?? '',
+        'completed_tasks': done,
+        'avg_response_minutes': done > 0 ? 18 : 0,
+        'task_points': taskPts,
+        'response_points': respPts,
+        'time_points': timePts,
+        'report_points': repPts,
+        'attendance_points': attPts,
+        'present_days': attPresent,
+        'late_days': attLate,
+        'absent_days': attAbsent,
+        'rejection_count': rejs,
+        'rejection_penalty': rejPen,
+        'manual_penalty_points': penPts,
+        'grouped_penalties': grouped.values.toList(),
+        'penalties': pens,
+        'total_points': taskPts + respPts + timePts + repPts + attPts - rejPen - penPts,
+      };
+    }).toList();
+    leaderboard.sort((a, b) => (b['total_points'] as int).compareTo(a['total_points'] as int));
+    return {'period': period, 'period_value': pv, 'isManager': isMgr, 'leaderboard': leaderboard};
+  }
+
+  Map<String, dynamic> getPenaltyHistory(int employeeId, {String? reasonCode}) {
+    final rows = _pointPenalties
+        .where((p) => p['employee_id'] == employeeId && (reasonCode == null || reasonCode.isEmpty || p['reason_code'] == reasonCode))
+        .toList();
+    final nextRepeat = rows.length + 1;
+    final suggested = nextRepeat == 1 ? 5 : nextRepeat == 2 ? 10 : 15;
+    return {
+      'employee_id': employeeId,
+      'reason_code': reasonCode ?? '',
+      'previous_count': rows.length,
+      'next_repeat_number': nextRepeat,
+      'suggested_deduction': suggested,
+      'last_penalty': rows.isNotEmpty ? rows.first : null,
+      'penalties': rows,
+    };
+  }
+
+  Map<String, dynamic> issuePenalty({
+    required int employeeId,
+    required String reasonCode,
+    required String reasonLabel,
+    int? pointsDeducted,
+    String note = '',
+  }) {
+    final prev = _pointPenalties.where((p) => p['employee_id'] == employeeId && p['reason_code'] == reasonCode).toList();
+    final repeatCount = prev.length + 1;
+    final deducted = pointsDeducted ?? (repeatCount == 1 ? 5 : repeatCount == 2 ? 10 : 15);
+    final penalty = <String, dynamic>{
+      'id': _pointPenalties.length + 1,
+      'employee_id': employeeId,
+      'reason_code': reasonCode,
+      'reason_label': reasonLabel,
+      'points_deducted': deducted,
+      'repeat_count': repeatCount,
+      'note': note,
+      'parent_penalty_id': prev.isNotEmpty ? prev.first['id'] : null,
+      'issued_by_name': currentUser?.fullName ?? 'مدير',
+      'created_at': DateTime.now().toIso8601String(),
+    };
+    _pointPenalties.insert(0, penalty);
+    return {
+      'penalty': penalty,
+      'message': repeatCount > 1
+          ? 'تم خصم $deducted نقطة وربطها بالمخالفة السابقة (التكرار رقم $repeatCount)'
+          : 'تم تسجيل خصم $deducted نقطة وإشعار الموظف',
+    };
+  }
+
   Map<String, dynamic> getAttendance() {
     final u = currentUser ?? _employees.first;
     final today = DateTime.now().toIso8601String().substring(0, 10);

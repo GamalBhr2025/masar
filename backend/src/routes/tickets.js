@@ -86,7 +86,7 @@ function loadTicketRow(db, id) {
 
 export function registerTicketRoutes(router) {
   router.get('/api/tickets', requireAuth, (ctx) => {
-    const { status, field_status, priority, assignee_id, department_id, search, mine } = ctx.query;
+    const { status, field_status, priority, assignee_id, department_id, search, mine, completed_only, date_from, date_to } = ctx.query;
     const clauses = [];
     const params = [];
 
@@ -98,6 +98,17 @@ export function registerTicketRoutes(router) {
       params.push(ctx.user.id, `%${ctx.user.id}%`, ctx.user.id);
     }
 
+    if (completed_only === 'true') {
+      clauses.push("t.status IN ('resolved', 'closed')");
+    }
+    if (date_from) {
+      clauses.push('COALESCE(t.resolved_at, t.completed_at, t.updated_at) >= ?');
+      params.push(`${String(date_from).slice(0, 10)}T00:00:00.000Z`);
+    }
+    if (date_to) {
+      clauses.push('COALESCE(t.resolved_at, t.completed_at, t.updated_at) <= ?');
+      params.push(`${String(date_to).slice(0, 10)}T23:59:59.999Z`);
+    }
     if (status) {
       clauses.push('t.status = ?');
       params.push(status);
@@ -113,8 +124,8 @@ export function registerTicketRoutes(router) {
     if (assignee_id === 'unassigned') {
       clauses.push('t.assignee_id IS NULL');
     } else if (assignee_id) {
-      clauses.push('t.assignee_id = ?');
-      params.push(Number(assignee_id));
+      clauses.push('(t.assignee_id = ? OR t.assistant_ids_json LIKE ?)');
+      params.push(Number(assignee_id), `%${Number(assignee_id)}%`);
     }
     if (department_id) {
       clauses.push('t.department_id = ?');
@@ -260,15 +271,16 @@ export function registerTicketRoutes(router) {
     const assistantIds = Array.isArray(body.assistant_ids)
       ? body.assistant_ids.map(Number).filter((n) => !Number.isNaN(n))
       : [];
+    const expectedMinutes = Math.max(10, Math.min(2400, Number(body.expected_minutes || 60)));
 
     const info = ctx.db
       .prepare(`
         INSERT INTO tickets
           (ticket_number, title, description, category, priority, status, field_status,
            requester_name, requester_contact, client_address, client_lat, client_lng,
-           department_id, supervisor_id, assignee_id, assistant_ids_json,
+           department_id, supervisor_id, assignee_id, assistant_ids_json, expected_minutes,
            created_by, sla_response_due_at, sla_resolve_due_at, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 'open', 'assigned', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, 'open', 'assigned', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         ticketNumber,
@@ -285,6 +297,7 @@ export function registerTicketRoutes(router) {
         supervisorId,
         assigneeId,
         JSON.stringify(assistantIds),
+        expectedMinutes,
         ctx.user.id,
         sla.slaResponseDueAt,
         sla.slaResolveDueAt,
@@ -874,5 +887,116 @@ export function registerTicketRoutes(router) {
 
     ctx.db.prepare('DELETE FROM ticket_subtasks WHERE id = ?').run(subtaskId);
     sendJson(ctx.res, 200, { deleted: true, id: subtaskId });
+  });
+
+  // Multi-visit tracking for tasks completed later today or on another day
+  router.get('/api/tickets/:id/visits', requireAuth, (ctx) => {
+    const ticketId = Number(ctx.params.id);
+    const visits = ctx.db
+      .prepare(`
+        SELECT v.*, e.full_name AS employee_name, e.avatar_color
+        FROM task_visits v
+        LEFT JOIN employees e ON e.id = v.employee_id
+        WHERE v.ticket_id = ?
+        ORDER BY v.visit_number ASC, v.id ASC
+      `)
+      .all(ticketId);
+    const totalMinutes = visits.reduce((s, v) => s + Number(v.duration_minutes || 0), 0);
+    sendJson(ctx.res, 200, { visits, total_minutes: totalMinutes });
+  });
+
+  router.post('/api/tickets/:id/visits', requireAuth, async (ctx) => {
+    const ticketId = Number(ctx.params.id);
+    const ticket = ctx.db.prepare('SELECT * FROM tickets WHERE id = ?').get(ticketId);
+    if (!ticket) throw new HttpError(404, 'المهمة غير موجودة');
+
+    const body = await readJsonBody(ctx.req);
+    const action = String(body.action || 'start_visit'); // start_visit | continue_later | complete_final
+    const now = new Date().toISOString();
+    const postponeReason = String(body.postpone_reason || '').trim();
+    const nextVisitAt = String(body.next_visit_at || '').trim();
+    const durationMin = Math.max(0, Number(body.duration_minutes || 0));
+
+    const lastVisit = ctx.db
+      .prepare('SELECT * FROM task_visits WHERE ticket_id = ? ORDER BY visit_number DESC, id DESC LIMIT 1')
+      .get(ticketId);
+
+    if (action === 'start_visit') {
+      const nextNum = lastVisit ? Number(lastVisit.visit_number) + 1 : 1;
+      const info = ctx.db
+        .prepare(`
+          INSERT INTO task_visits
+            (ticket_id, employee_id, visit_number, started_trip_at, work_started_at, outcome, created_at)
+          VALUES (?, ?, ?, ?, ?, 'active', ?)
+        `)
+        .run(ticketId, ctx.user.id, nextNum, now, now, now);
+
+      ctx.db
+        .prepare("UPDATE tickets SET status = 'in_progress', field_status = 'work_started', visits_count = ?, next_visit_at = '', updated_at = ? WHERE id = ?")
+        .run(nextNum, now, ticketId);
+
+      const visit = ctx.db.prepare('SELECT * FROM task_visits WHERE id = ?').get(Number(info.lastInsertRowid));
+      sendJson(ctx.res, 201, { visit, message: `تم بدء الزيارة رقم #${nextNum}` });
+      return;
+    }
+
+    const isFinal = action === 'complete_final';
+    const outcome = isFinal ? 'completed' : 'continue_later';
+
+    let visitId;
+    if (lastVisit && lastVisit.outcome === 'active') {
+      const startRef = lastVisit.work_started_at || lastVisit.created_at;
+      const computedMin = durationMin > 0
+        ? durationMin
+        : Math.max(1, Math.round((new Date(now).getTime() - new Date(startRef).getTime()) / 60_000));
+      ctx.db
+        .prepare(`
+          UPDATE task_visits
+          SET completed_at = ?, departed_at = ?, duration_minutes = ?, outcome = ?, postpone_reason = ?, next_visit_at = ?
+          WHERE id = ?
+        `)
+        .run(now, now, computedMin, outcome, postponeReason, nextVisitAt, lastVisit.id);
+      visitId = lastVisit.id;
+    } else {
+      const nextNum = lastVisit ? Number(lastVisit.visit_number) + 1 : 1;
+      const info = ctx.db
+        .prepare(`
+          INSERT INTO task_visits
+            (ticket_id, employee_id, visit_number, started_trip_at, work_started_at, completed_at, departed_at, duration_minutes, outcome, postpone_reason, next_visit_at, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(ticketId, ctx.user.id, nextNum, now, now, now, now, durationMin || 30, outcome, postponeReason, nextVisitAt, now);
+      visitId = Number(info.lastInsertRowid);
+      ctx.db.prepare('UPDATE tickets SET visits_count = ? WHERE id = ?').run(nextNum, ticketId);
+    }
+
+    const countRow = ctx.db.prepare('SELECT COUNT(*) AS cnt FROM task_visits WHERE ticket_id = ?').get(ticketId);
+    const visitsCount = Number(countRow?.cnt || 1);
+
+    if (isFinal) {
+      ctx.db
+        .prepare("UPDATE tickets SET status = 'resolved', field_status = 'completed', completed_at = ?, resolved_at = ?, visits_count = ?, next_visit_at = '', updated_at = ? WHERE id = ?")
+        .run(now, now, visitsCount, now, ticketId);
+    } else {
+      ctx.db
+        .prepare("UPDATE tickets SET status = 'waiting', field_status = 'departed', visits_count = ?, next_visit_at = ?, updated_at = ? WHERE id = ?")
+        .run(visitsCount, nextVisitAt, now, ticketId);
+      if (ticket.supervisor_id && ticket.supervisor_id !== ctx.user.id) {
+        createNotification(ctx.db, {
+          employeeId: ticket.supervisor_id,
+          title: `استكمال مهمة لاحقاً (${ticket.ticket_number})`,
+          body: `${ctx.user.full_name} أنهى الزيارة #${visitsCount}${nextVisitAt ? ` • الموعد القادم: ${nextVisitAt}` : ''}${postponeReason ? ` — ${postponeReason}` : ''}`,
+          kind: 'ticket',
+          referenceId: ticketId,
+        });
+      }
+    }
+
+    const visit = ctx.db.prepare('SELECT * FROM task_visits WHERE id = ?').get(visitId);
+    sendJson(ctx.res, 200, {
+      visit,
+      visits_count: visitsCount,
+      message: isFinal ? 'تم إنهاء المهمة نهائياً وإغلاق الزيارة' : 'تم تسجيل الزيارة ووضع المهمة بانتظار الاستكمال',
+    });
   });
 }

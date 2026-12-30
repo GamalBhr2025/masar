@@ -490,6 +490,74 @@ class MasarApiClient {
         .toList();
   }
 
+  Future<Map<String, dynamic>> getTicketVisits(int ticketId) async {
+    if (_demo != null) return _demo!.getTicketVisits(ticketId);
+    return _request('GET', '/api/tickets/$ticketId/visits');
+  }
+
+  Future<Map<String, dynamic>> recordTicketVisit(
+    int ticketId, {
+    required String action,
+    int durationMinutes = 0,
+    String postponeReason = '',
+    String nextVisitAt = '',
+  }) async {
+    if (_demo != null) {
+      return _demo!.recordTicketVisit(
+        ticketId,
+        action: action,
+        durationMinutes: durationMinutes,
+        postponeReason: postponeReason,
+        nextVisitAt: nextVisitAt,
+      );
+    }
+    return _request('POST', '/api/tickets/$ticketId/visits', body: {
+      'action': action,
+      'duration_minutes': durationMinutes,
+      'postpone_reason': postponeReason,
+      'next_visit_at': nextVisitAt,
+    });
+  }
+
+  Future<Map<String, dynamic>> getPointsLeaderboard({String period = 'month', String? value}) async {
+    if (_demo != null) return _demo!.getPointsLeaderboard(period: period, value: value);
+    final query = <String, String>{'period': period};
+    if (value != null && value.isNotEmpty) query['value'] = value;
+    return _request('GET', '/api/evaluations/points', query: query);
+  }
+
+  Future<Map<String, dynamic>> getPenaltyHistory(int employeeId, {String? reasonCode}) async {
+    if (_demo != null) return _demo!.getPenaltyHistory(employeeId, reasonCode: reasonCode);
+    final query = <String, String>{};
+    if (reasonCode != null && reasonCode.isNotEmpty) query['reason_code'] = reasonCode;
+    return _request('GET', '/api/evaluations/penalties/$employeeId', query: query);
+  }
+
+  Future<Map<String, dynamic>> issuePenalty({
+    required int employeeId,
+    required String reasonCode,
+    required String reasonLabel,
+    int? pointsDeducted,
+    String note = '',
+  }) async {
+    if (_demo != null) {
+      return _demo!.issuePenalty(
+        employeeId: employeeId,
+        reasonCode: reasonCode,
+        reasonLabel: reasonLabel,
+        pointsDeducted: pointsDeducted,
+        note: note,
+      );
+    }
+    return _request('POST', '/api/evaluations/penalties', body: {
+      'employee_id': employeeId,
+      'reason_code': reasonCode,
+      'reason_label': reasonLabel,
+      'points_deducted': ?pointsDeducted,
+      'note': note,
+    });
+  }
+
   Future<Map<String, dynamic>> getAttendance() async {
     if (_demo != null) return _demo!.getAttendance();
     return _request('GET', '/api/attendance');

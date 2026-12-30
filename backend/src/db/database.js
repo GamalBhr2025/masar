@@ -392,13 +392,49 @@ export function migrate(db) {
   ensureColumn(db, 'internal_requests', 'completed_at', 'TEXT');
   ensureColumn(db, 'internal_requests', 'rejection_reason', "TEXT DEFAULT ''");
   ensureColumn(db, 'internal_requests', 'parent_request_id', 'INTEGER');
+  ensureColumn(db, 'tickets', 'expected_minutes', 'INTEGER NOT NULL DEFAULT 60');
+  ensureColumn(db, 'tickets', 'next_visit_at', "TEXT DEFAULT ''");
+  ensureColumn(db, 'tickets', 'visits_count', 'INTEGER NOT NULL DEFAULT 0');
 
   db.exec(`
+    CREATE TABLE IF NOT EXISTS task_visits (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+      employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      visit_number INTEGER NOT NULL DEFAULT 1,
+      started_trip_at TEXT,
+      arrived_at TEXT,
+      work_started_at TEXT,
+      completed_at TEXT,
+      departed_at TEXT,
+      duration_minutes INTEGER NOT NULL DEFAULT 0,
+      outcome TEXT NOT NULL DEFAULT 'continue_later' CHECK (outcome IN ('continue_later', 'completed', 'active')),
+      postpone_reason TEXT DEFAULT '',
+      next_visit_at TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS point_penalties (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+      reason_code TEXT NOT NULL,
+      reason_label TEXT NOT NULL,
+      points_deducted INTEGER NOT NULL,
+      repeat_count INTEGER NOT NULL DEFAULT 1,
+      note TEXT DEFAULT '',
+      parent_penalty_id INTEGER REFERENCES point_penalties(id) ON DELETE SET NULL,
+      issued_by INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      period_month TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_employees_dept ON employees(department_id);
     CREATE INDEX IF NOT EXISTS idx_employees_role ON employees(role);
     CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
     CREATE INDEX IF NOT EXISTS idx_tickets_field_status ON tickets(field_status);
     CREATE INDEX IF NOT EXISTS idx_tickets_assignee ON tickets(assignee_id);
+    CREATE INDEX IF NOT EXISTS idx_task_visits_ticket ON task_visits(ticket_id);
+    CREATE INDEX IF NOT EXISTS idx_point_penalties_emp ON point_penalties(employee_id, reason_code);
     CREATE INDEX IF NOT EXISTS idx_task_loc_ticket ON task_location_logs(ticket_id);
     CREATE INDEX IF NOT EXISTS idx_task_media_ticket ON task_media(ticket_id);
     CREATE INDEX IF NOT EXISTS idx_nearby_log ON nearby_alert_logs(ticket_id, employee_id);
