@@ -29,14 +29,6 @@ class _HomeShellState extends State<HomeShell> {
   int _index = 0;
   int _unreadCount = 0;
 
-  static const _titles = [
-    'مسار — لوحة القيادة',
-    'المهام والتذاكر الميدانية',
-    'خريطة تتبع الفنيين',
-    'الحضور بالزون والإجازات',
-    'الإدارة والأقسام والمزيد',
-  ];
-
   void _updateUnread(int count) {
     if (!mounted || count == _unreadCount) return;
     setState(() => _unreadCount = count);
@@ -44,28 +36,109 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      DashboardScreen(
-        api: widget.api,
-        currentUser: widget.currentUser,
-        onUnreadChanged: _updateUnread,
-        onOpenTickets: () => setState(() => _index = 1),
-        onOpenAttendance: () => setState(() => _index = 3),
-      ),
-      TicketsScreen(api: widget.api, currentUser: widget.currentUser),
-      TrackingMapScreen(api: widget.api, currentUser: widget.currentUser),
-      AttendanceScreen(api: widget.api, currentUser: widget.currentUser),
-      MoreScreen(
-        api: widget.api,
-        currentUser: widget.currentUser,
-        onUnreadChanged: _updateUnread,
-        onLogout: widget.onLogout,
-      ),
-    ];
+    final user = widget.currentUser;
+    final hasManagementView = user.isManager || user.can('manage_tasks') || user.can('view_map');
+
+    final List<String> titles;
+    final List<Widget> pages;
+    final List<NavigationDestination> destinations;
+
+    if (hasManagementView) {
+      titles = [
+        'مسار — لوحة القيادة',
+        'المهام والتذاكر الميدانية',
+        if (user.isManager || user.can('view_map')) 'خريطة تتبع الفنيين',
+        'الحضور بالزون والإجازات',
+        'الإدارة والأقسام والمزيد',
+      ];
+      pages = [
+        DashboardScreen(
+          api: widget.api,
+          currentUser: user,
+          onUnreadChanged: _updateUnread,
+          onOpenTickets: () => setState(() => _index = 1),
+          onOpenAttendance: () => setState(() => _index = (user.isManager || user.can('view_map')) ? 3 : 2),
+        ),
+        TicketsScreen(api: widget.api, currentUser: user),
+        if (user.isManager || user.can('view_map'))
+          TrackingMapScreen(api: widget.api, currentUser: user),
+        AttendanceScreen(api: widget.api, currentUser: user),
+        MoreScreen(
+          api: widget.api,
+          currentUser: user,
+          onUnreadChanged: _updateUnread,
+          onLogout: widget.onLogout,
+        ),
+      ];
+      destinations = [
+        const NavigationDestination(
+          icon: Icon(Icons.dashboard_outlined),
+          selectedIcon: Icon(Icons.dashboard_rounded),
+          label: 'الرئيسية',
+        ),
+        const NavigationDestination(
+          icon: Icon(Icons.assignment_outlined),
+          selectedIcon: Icon(Icons.assignment_rounded),
+          label: 'المهام',
+        ),
+        if (user.isManager || user.can('view_map'))
+          const NavigationDestination(
+            icon: Icon(Icons.map_outlined),
+            selectedIcon: Icon(Icons.map_rounded),
+            label: 'الخريطة',
+          ),
+        const NavigationDestination(
+          icon: Icon(Icons.my_location_rounded),
+          selectedIcon: Icon(Icons.my_location_rounded),
+          label: 'الحضور',
+        ),
+        const NavigationDestination(
+          icon: Icon(Icons.apps_outlined),
+          selectedIcon: Icon(Icons.apps_rounded),
+          label: 'المزيد',
+        ),
+      ];
+    } else {
+      // Focused employee/technician workspace: ONLY their tasks, their attendance & times, and their account
+      titles = [
+        'مهامي اليومية',
+        'حضوري وأوقات عملي',
+        'حسابي وخدماتي',
+      ];
+      pages = [
+        TicketsScreen(api: widget.api, currentUser: user, mineOnly: true),
+        AttendanceScreen(api: widget.api, currentUser: user),
+        MoreScreen(
+          api: widget.api,
+          currentUser: user,
+          onUnreadChanged: _updateUnread,
+          onLogout: widget.onLogout,
+        ),
+      ];
+      destinations = const [
+        NavigationDestination(
+          icon: Icon(Icons.assignment_ind_outlined),
+          selectedIcon: Icon(Icons.assignment_ind_rounded),
+          label: 'مهامي',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.access_time_rounded),
+          selectedIcon: Icon(Icons.access_time_filled_rounded),
+          label: 'حضوري',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.person_outline_rounded),
+          selectedIcon: Icon(Icons.person_rounded),
+          label: 'حسابي',
+        ),
+      ];
+    }
+
+    final safeIndex = _index.clamp(0, pages.length - 1);
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_titles[_index]),
+        title: Text(titles[safeIndex]),
         actions: [
           IconButton(
             tooltip: 'الإشعارات',
@@ -88,44 +161,18 @@ class _HomeShellState extends State<HomeShell> {
           Padding(
             padding: const EdgeInsetsDirectional.only(end: 10),
             child: EmployeeAvatar(
-              name: widget.currentUser.fullName,
-              hexColor: widget.currentUser.avatarColor,
+              name: user.fullName,
+              hexColor: user.avatarColor,
               radius: 16,
             ),
           ),
         ],
       ),
-      body: IndexedStack(index: _index, children: pages),
+      body: IndexedStack(index: safeIndex, children: pages),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
+        selectedIndex: safeIndex,
         onDestinationSelected: (i) => setState(() => _index = i),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard_rounded),
-            label: 'الرئيسية',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.assignment_outlined),
-            selectedIcon: Icon(Icons.assignment_rounded),
-            label: 'المهام',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.map_outlined),
-            selectedIcon: Icon(Icons.map_rounded),
-            label: 'الخريطة',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.my_location_rounded),
-            selectedIcon: Icon(Icons.my_location_rounded),
-            label: 'الحضور',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.apps_outlined),
-            selectedIcon: Icon(Icons.apps_rounded),
-            label: 'المزيد',
-          ),
-        ],
+        destinations: destinations,
       ),
     );
   }

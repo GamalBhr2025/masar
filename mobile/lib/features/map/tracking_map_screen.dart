@@ -1,7 +1,9 @@
-import 'dart:math' as math;
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/models/models.dart';
 import '../../core/services/api_client.dart';
+import '../../core/services/location_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common_widgets.dart';
 import '../tickets/ticket_detail_screen.dart';
@@ -21,11 +23,14 @@ class TrackingMapScreen extends StatefulWidget {
 }
 
 class _TrackingMapScreenState extends State<TrackingMapScreen> {
+  final MapController _mapController = MapController();
   GeofenceZone? _zone;
   List<Employee> _techs = [];
   List<Ticket> _tasks = [];
   List<NearbyAlert> _alerts = [];
+  LocationResult? _myGps;
   bool _loading = true;
+  bool _locating = false;
   String? _error;
   String? _selectedLabel;
   String? _selectedSub;
@@ -59,6 +64,37 @@ class _TrackingMapScreenState extends State<TrackingMapScreen> {
     }
   }
 
+  Future<void> _fetchAndShareGps() async {
+    setState(() => _locating = true);
+    try {
+      final pos = await LocationService.getCurrentPosition();
+      await widget.api.updateEmployeeLocation(widget.currentUser.id, pos.lat, pos.lng);
+      if (!mounted) return;
+      setState(() => _myGps = pos);
+      _mapController.move(LatLng(pos.lat, pos.lng), 15.0);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'تم تحديث موقعك عبر GPS (${pos.lat.toStringAsFixed(4)}, ${pos.lng.toStringAsFixed(4)})',
+          ),
+        ),
+      );
+      _load();
+    } on LocationException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(backgroundColor: AppColors.danger, content: Text(e.message)),
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(backgroundColor: AppColors.danger, content: Text(e.message)),
+      );
+    } finally {
+      if (mounted) setState(() => _locating = false);
+    }
+  }
+
   Future<void> _assignNearby(NearbyAlert alert) async {
     try {
       await widget.api.transferTicket(
@@ -85,6 +121,124 @@ class _TrackingMapScreenState extends State<TrackingMapScreen> {
     if (_error != null && _techs.isEmpty) {
       return ErrorBanner(message: _error!, onRetry: _load);
     }
+
+    final initialCenter = _myGps != null
+        ? LatLng(_myGps!.lat, _myGps!.lng)
+        : _zone != null
+            ? LatLng(_zone!.lat, _zone!.lng)
+            : const LatLng(30.0444, 31.2357);
+
+    final proximityLines = <Polyline>[];
+    for (final a in _alerts) {
+      final tech = _techs.where((e) => e.id == a.technicianId).firstOrNull;
+      final task = _tasks.where((t) => t.id == a.ticketId).firstOrNull;
+      if (tech?.currentLat != null && task?.clientLat != null) {
+        proximityLines.add(
+          Polyline(
+            points: [
+              LatLng(tech!.currentLat!, tech.currentLng!),
+              LatLng(task!.clientLat!, task.clientLng!),
+            ],
+            strokeWidth: 3.5,
+            color: AppColors.warning,
+          ),
+        );
+      }
+    }
+
+    final markers = <Marker>[
+      if (_zone != null)
+        Marker(
+          point: LatLng(_zone!.lat, _zone!.lng),
+          width: 44,
+          height: 44,
+          child: GestureDetector(
+            onTap: () {
+              setState(() {
+                _selectedLabel = 'زون الشركة: ${_zone!.name}';
+                _selectedSub = 'نصف القطر المسموح للحضور: ${_zone!.radiusMeters} متر';
+                _selectedTicketId = null;
+              });
+            },
+            child: Container(
+              decoration: BoxDecoration(
+                color: AppColors.primary,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 3),
+                boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 5)],
+              ),
+              child: const Icon(Icons.apartment_rounded, color: Colors.white, size: 22),
+            ),
+          ),
+        ),
+      if (_myGps != null)
+        Marker(
+          point: LatLng(_myGps!.lat, _myGps!.lng),
+          width: 30,
+          height: 30,
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.blueAccent,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 3),
+              boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 6)],
+            ),
+            child: const Icon(Icons.my_location_rounded, color: Colors.white, size: 15),
+          ),
+        ),
+      ..._tasks.where((t) => t.clientLat != null && t.clientLng != null).map((t) {
+        final done = t.status == 'resolved' || t.status == 'closed';
+        return Marker(
+          point: LatLng(t.clientLat!, t.clientLng!),
+          width: 36,
+          height: 36,
+          child: GestureDetector(
+            onTap: () {
+              setState(() {
+                _selectedLabel = '${t.ticketNumber}: ${t.title}';
+                _selectedSub =
+                    '${MasarLabels.fieldStatus(t.fieldStatus)} • ${t.assigneeName ?? "غير مسندة"}';
+                _selectedTicketId = t.id;
+              });
+            },
+            child: Container(
+              decoration: BoxDecoration(
+                color: done ? AppColors.success : AppColors.danger,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.white, width: 2.5),
+                boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 5)],
+              ),
+              child: const Icon(Icons.location_on_rounded, color: Colors.white, size: 20),
+            ),
+          ),
+        );
+      }),
+      ..._techs.where((e) => e.currentLat != null && e.currentLng != null && e.role != 'admin').map((e) {
+        return Marker(
+          point: LatLng(e.currentLat!, e.currentLng!),
+          width: 40,
+          height: 40,
+          child: GestureDetector(
+            onTap: () {
+              setState(() {
+                _selectedLabel = 'فني: ${e.fullName}';
+                _selectedSub = '${e.jobTitle} • ${e.activeTickets} مهام نشطة';
+                _selectedTicketId = null;
+              });
+            },
+            child: Container(
+              padding: const EdgeInsets.all(2),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 5)],
+              ),
+              child: EmployeeAvatar(name: e.fullName, hexColor: e.avatarColor, radius: 16),
+            ),
+          ),
+        );
+      }),
+    ];
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -144,11 +298,26 @@ class _TrackingMapScreenState extends State<TrackingMapScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                   child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('خريطة تحركات الفنيين والمهام', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                      const Expanded(
+                        child: Text(
+                          'خريطة تحركات الفنيين (OpenStreetMap)',
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'تحديد موقعي بـ GPS',
+                        onPressed: _locating ? null : _fetchAndShareGps,
+                        icon: _locating
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.my_location_rounded, color: AppColors.primary),
+                      ),
                       IconButton(
                         tooltip: 'تحديث المواقع',
                         onPressed: _load,
@@ -158,36 +327,55 @@ class _TrackingMapScreenState extends State<TrackingMapScreen> {
                   ),
                 ),
                 SizedBox(
-                  height: 330,
-                  child: InteractiveViewer(
-                    minScale: 0.9,
-                    maxScale: 3.0,
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        return _FieldMapCanvas(
-                          width: constraints.maxWidth,
-                          height: constraints.maxHeight,
-                          zone: _zone,
-                          technicians: _techs,
-                          tasks: _tasks,
-                          alerts: _alerts,
-                          onSelectTech: (e) {
-                            setState(() {
-                              _selectedLabel = 'فني: ${e.fullName}';
-                              _selectedSub = '${e.jobTitle} • ${e.activeTickets} مهام نشطة';
-                              _selectedTicketId = null;
-                            });
-                          },
-                          onSelectTask: (t) {
-                            setState(() {
-                              _selectedLabel = '${t.ticketNumber}: ${t.title}';
-                              _selectedSub = '${MasarLabels.fieldStatus(t.fieldStatus)} • ${t.assigneeName ?? "غير مسندة"}';
-                              _selectedTicketId = t.id;
-                            });
-                          },
-                        );
-                      },
-                    ),
+                  height: 360,
+                  child: Stack(
+                    children: [
+                      FlutterMap(
+                        mapController: _mapController,
+                        options: MapOptions(
+                          initialCenter: initialCenter,
+                          initialZoom: 13.5,
+                          minZoom: 5,
+                          maxZoom: 18,
+                        ),
+                        children: [
+                          TileLayer(
+                            urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                            userAgentPackageName: 'com.masar.masar_app',
+                          ),
+                          if (_zone != null)
+                            CircleLayer(
+                              circles: [
+                                CircleMarker(
+                                  point: LatLng(_zone!.lat, _zone!.lng),
+                                  radius: _zone!.radiusMeters.toDouble(),
+                                  useRadiusInMeter: true,
+                                  color: AppColors.primary.withValues(alpha: 0.16),
+                                  borderColor: AppColors.primary,
+                                  borderStrokeWidth: 2,
+                                ),
+                              ],
+                            ),
+                          if (proximityLines.isNotEmpty) PolylineLayer(polylines: proximityLines),
+                          MarkerLayer(markers: markers),
+                        ],
+                      ),
+                      Positioned(
+                        left: 10,
+                        bottom: 10,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.85),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Text(
+                            '© OpenStreetMap',
+                            style: TextStyle(fontSize: 10, color: AppColors.textSecondary),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 if (_selectedLabel != null)
@@ -231,14 +419,20 @@ class _TrackingMapScreenState extends State<TrackingMapScreen> {
                     runSpacing: 6,
                     children: [
                       _LegendDot(color: AppColors.primary, label: 'زون الشركة'),
-                      _LegendDot(color: AppColors.secondary, label: 'فني نشط'),
-                      _LegendDot(color: AppColors.danger, label: 'مهمة مفتوحة / غير مسندة'),
+                      _LegendDot(color: Colors.blueAccent, label: 'موقعي GPS'),
+                      _LegendDot(color: AppColors.danger, label: 'مهمة مفتوحة'),
                       _LegendDot(color: AppColors.success, label: 'مهمة منتهية'),
                     ],
                   ),
                 ),
               ],
             ),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: _locating ? null : _fetchAndShareGps,
+            icon: const Icon(Icons.gps_fixed_rounded),
+            label: Text(_locating ? 'جارٍ التقاط إشارة GPS...' : 'تحديث ومشاركة موقعي الفعلي (GPS)'),
           ),
           const SizedBox(height: 16),
           const SectionHeader(title: 'الفنيون النشطون على الخريطة'),
@@ -248,6 +442,11 @@ class _TrackingMapScreenState extends State<TrackingMapScreen> {
                   padding: const EdgeInsets.only(bottom: 10),
                   child: Card(
                     child: ListTile(
+                      onTap: () {
+                        if (t.currentLat != null && t.currentLng != null) {
+                          _mapController.move(LatLng(t.currentLat!, t.currentLng!), 15.0);
+                        }
+                      },
                       leading: EmployeeAvatar(name: t.fullName, hexColor: t.avatarColor),
                       title: Text(t.fullName, style: const TextStyle(fontWeight: FontWeight.w700)),
                       subtitle: Text(
@@ -286,202 +485,4 @@ class _LegendDot extends StatelessWidget {
       ],
     );
   }
-}
-
-class _FieldMapCanvas extends StatelessWidget {
-  final double width;
-  final double height;
-  final GeofenceZone? zone;
-  final List<Employee> technicians;
-  final List<Ticket> tasks;
-  final List<NearbyAlert> alerts;
-  final ValueChanged<Employee> onSelectTech;
-  final ValueChanged<Ticket> onSelectTask;
-
-  const _FieldMapCanvas({
-    required this.width,
-    required this.height,
-    required this.zone,
-    required this.technicians,
-    required this.tasks,
-    required this.alerts,
-    required this.onSelectTech,
-    required this.onSelectTask,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final lats = <double>[
-      if (zone != null) zone!.lat,
-      ...technicians.map((e) => e.currentLat).whereType<double>(),
-      ...tasks.map((t) => t.clientLat).whereType<double>(),
-    ];
-    final lngs = <double>[
-      if (zone != null) zone!.lng,
-      ...technicians.map((e) => e.currentLng).whereType<double>(),
-      ...tasks.map((t) => t.clientLng).whereType<double>(),
-    ];
-
-    final minLat = lats.isEmpty ? 30.03 : lats.reduce(math.min) - 0.006;
-    final maxLat = lats.isEmpty ? 30.07 : lats.reduce(math.max) + 0.006;
-    final minLng = lngs.isEmpty ? 31.22 : lngs.reduce(math.min) - 0.006;
-    final maxLng = lngs.isEmpty ? 31.26 : lngs.reduce(math.max) + 0.006;
-
-    Offset project(double lat, double lng) {
-      final nx = (lng - minLng) / math.max(0.0001, maxLng - minLng);
-      final ny = 1.0 - (lat - minLat) / math.max(0.0001, maxLat - minLat);
-      return Offset(24 + nx * (width - 48), 24 + ny * (height - 48));
-    }
-
-    final zonePos = zone == null ? null : project(zone!.lat, zone!.lng);
-
-    return Stack(
-      children: [
-        CustomPaint(
-          size: Size(width, height),
-          painter: _MapGridPainter(
-            zoneCenter: zonePos,
-            alerts: alerts,
-            technicians: technicians,
-            tasks: tasks,
-            project: project,
-          ),
-        ),
-        if (zonePos != null)
-          Positioned(
-            left: zonePos.dx - 16,
-            top: zonePos.dy - 16,
-            child: Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: AppColors.primary,
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 2.5),
-                boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
-              ),
-              child: const Icon(Icons.apartment_rounded, color: Colors.white, size: 17),
-            ),
-          ),
-        ...tasks.where((t) => t.clientLat != null && t.clientLng != null).map((t) {
-          final p = project(t.clientLat!, t.clientLng!);
-          final done = t.status == 'resolved' || t.status == 'closed';
-          final color = done ? AppColors.success : AppColors.danger;
-          return Positioned(
-            left: p.dx - 15,
-            top: p.dy - 15,
-            child: GestureDetector(
-              onTap: () => onSelectTask(t),
-              child: Tooltip(
-                message: '${t.ticketNumber} — ${t.title}',
-                child: Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: color,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.white, width: 2),
-                    boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
-                  ),
-                  child: const Icon(Icons.location_on_rounded, color: Colors.white, size: 17),
-                ),
-              ),
-            ),
-          );
-        }),
-        ...technicians.where((e) => e.currentLat != null && e.currentLng != null && e.role != 'admin').map((e) {
-          final p = project(e.currentLat!, e.currentLng!);
-          return Positioned(
-            left: p.dx - 17,
-            top: p.dy - 17,
-            child: GestureDetector(
-              onTap: () => onSelectTech(e),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(2),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                      boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
-                    ),
-                    child: EmployeeAvatar(name: e.fullName, hexColor: e.avatarColor, radius: 14),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }),
-      ],
-    );
-  }
-}
-
-class _MapGridPainter extends CustomPainter {
-  final Offset? zoneCenter;
-  final List<NearbyAlert> alerts;
-  final List<Employee> technicians;
-  final List<Ticket> tasks;
-  final Offset Function(double lat, double lng) project;
-
-  _MapGridPainter({
-    required this.zoneCenter,
-    required this.alerts,
-    required this.technicians,
-    required this.tasks,
-    required this.project,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final bg = Paint()..color = const Color(0xFFEAF2F6);
-    canvas.drawRect(Offset.zero & size, bg);
-
-    final grid = Paint()
-      ..color = Colors.white.withValues(alpha: 0.75)
-      ..strokeWidth = 1.2;
-    for (double x = 0; x < size.width; x += 40) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
-    }
-    for (double y = 0; y < size.height; y += 40) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
-    }
-
-    if (zoneCenter != null) {
-      canvas.drawCircle(
-        zoneCenter!,
-        42,
-        Paint()..color = AppColors.primary.withValues(alpha: 0.14),
-      );
-      canvas.drawCircle(
-        zoneCenter!,
-        42,
-        Paint()
-          ..color = AppColors.primary.withValues(alpha: 0.55)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.8,
-      );
-    }
-
-    // Draw alert proximity lines
-    final linePaint = Paint()
-      ..color = AppColors.warning
-      ..strokeWidth = 2.2
-      ..style = PaintingStyle.stroke;
-    for (final a in alerts) {
-      final tech = technicians.where((e) => e.id == a.technicianId).firstOrNull;
-      final task = tasks.where((t) => t.id == a.ticketId).firstOrNull;
-      if (tech?.currentLat != null && task?.clientLat != null) {
-        canvas.drawLine(
-          project(tech!.currentLat!, tech.currentLng!),
-          project(task!.clientLat!, task.clientLng!),
-          linePaint,
-        );
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _MapGridPainter oldDelegate) => true;
 }

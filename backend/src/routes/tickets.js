@@ -91,9 +91,9 @@ export function registerTicketRoutes(router) {
     if (mine === 'true') {
       clauses.push('(t.assignee_id = ? OR t.assistant_ids_json LIKE ?)');
       params.push(ctx.user.id, `%${ctx.user.id}%`);
-    } else if (ctx.user.role === 'agent' && !assignee_id) {
-      clauses.push('(t.assignee_id = ? OR t.assignee_id IS NULL OR t.created_by = ? OR t.assistant_ids_json LIKE ?)');
-      params.push(ctx.user.id, ctx.user.id, `%${ctx.user.id}%`);
+    } else if (ctx.user.role === 'agent' && !ctx.user.permissions?.manage_tasks && !assignee_id) {
+      clauses.push('(t.assignee_id = ? OR t.assistant_ids_json LIKE ? OR t.created_by = ?)');
+      params.push(ctx.user.id, `%${ctx.user.id}%`, ctx.user.id);
     }
 
     if (status) {
@@ -186,11 +186,32 @@ export function registerTicketRoutes(router) {
       `)
       .all(id);
 
+    const subtaskRows = ctx.db
+      .prepare(`
+        SELECT st.*, e.full_name AS assignee_name, e.avatar_color AS assignee_color
+        FROM ticket_subtasks st
+        LEFT JOIN employees e ON e.id = st.assignee_id
+        WHERE st.ticket_id = ?
+        ORDER BY st.id ASC
+      `)
+      .all(id);
+
+    const subtasks = subtaskRows.map((st) => {
+      const items = safeParseArray(st.checklist_json);
+      return {
+        ...st,
+        items,
+        done_count: items.filter((i) => i && i.done).length,
+        total_count: items.length,
+      };
+    });
+
     sendJson(ctx.res, 200, {
       ticket: enrichTicket(ctx.db, row),
       notes: notes.map((n) => ({ ...n, is_internal: Boolean(n.is_internal) })),
       reports,
       rejections,
+      subtasks,
     });
   });
 
@@ -285,6 +306,22 @@ export function registerTicketRoutes(router) {
       updates.push('description = ?');
       params.push(String(body.description).trim());
     }
+    if (body.category !== undefined) {
+      updates.push('category = ?');
+      params.push(String(body.category).trim());
+    }
+    if (body.requester_name !== undefined) {
+      updates.push('requester_name = ?');
+      params.push(String(body.requester_name).trim());
+    }
+    if (body.requester_contact !== undefined) {
+      updates.push('requester_contact = ?');
+      params.push(String(body.requester_contact).trim());
+    }
+    if (body.client_address !== undefined) {
+      updates.push('client_address = ?');
+      params.push(String(body.client_address).trim());
+    }
     if (body.priority !== undefined) {
       if (!['low', 'medium', 'high', 'critical'].includes(body.priority)) {
         throw new HttpError(400, 'الأولوية غير صالحة');
@@ -295,6 +332,12 @@ export function registerTicketRoutes(router) {
     if (body.supervisor_id !== undefined) {
       updates.push('supervisor_id = ?');
       params.push(body.supervisor_id ? Number(body.supervisor_id) : null);
+    }
+    if (body.assistant_ids !== undefined && Array.isArray(body.assistant_ids)) {
+      const nextPrimary = body.assignee_id !== undefined ? (body.assignee_id ? Number(body.assignee_id) : null) : existing.assignee_id;
+      const cleanAssistants = [...new Set(body.assistant_ids.map(Number).filter((n) => !Number.isNaN(n) && n !== nextPrimary))];
+      updates.push('assistant_ids_json = ?');
+      params.push(JSON.stringify(cleanAssistants));
     }
     if (body.status !== undefined) {
       if (!['open', 'in_progress', 'waiting', 'resolved', 'closed'].includes(body.status)) {
@@ -594,5 +637,151 @@ export function registerTicketRoutes(router) {
       .get(Number(info.lastInsertRowid));
 
     sendJson(ctx.res, 201, { note: { ...note, is_internal: Boolean(note.is_internal) } });
+  });
+
+  // Per-technician subtasks with checklist points
+  router.post('/api/tickets/:id/subtasks', requireAuth, async (ctx) => {
+    const ticketId = Number(ctx.params.id);
+    const ticket = ctx.db.prepare('SELECT id, ticket_number FROM tickets WHERE id = ?').get(ticketId);
+    if (!ticket) throw new HttpError(404, 'المهمة غير موجودة');
+
+    const body = await readJsonBody(ctx.req);
+    requireFields(body, ['title']);
+
+    const assigneeId = body.assignee_id ? Number(body.assignee_id) : null;
+    const rawItems = Array.isArray(body.items) ? body.items : [];
+    const items = rawItems
+      .map((item, idx) => {
+        const text = typeof item === 'string' ? item.trim() : String(item?.text || '').trim();
+        if (!text) return null;
+        return {
+          id: idx + 1,
+          text,
+          done: typeof item === 'object' ? Boolean(item?.done) : false,
+          done_at: null,
+        };
+      })
+      .filter(Boolean);
+
+    const now = nowIso();
+    const info = ctx.db
+      .prepare(`
+        INSERT INTO ticket_subtasks (ticket_id, assignee_id, title, checklist_json, created_by, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(ticketId, assigneeId, String(body.title).trim(), JSON.stringify(items), ctx.user.id, now, now);
+
+    if (assigneeId && assigneeId !== ctx.user.id) {
+      createNotification(ctx.db, {
+        employeeId: assigneeId,
+        title: `مهمة فرعية مخصصة لك (${ticket.ticket_number})`,
+        body: String(body.title).trim(),
+        kind: 'ticket',
+        referenceId: ticketId,
+      });
+    }
+
+    const row = ctx.db
+      .prepare(`
+        SELECT st.*, e.full_name AS assignee_name, e.avatar_color AS assignee_color
+        FROM ticket_subtasks st
+        LEFT JOIN employees e ON e.id = st.assignee_id
+        WHERE st.id = ?
+      `)
+      .get(Number(info.lastInsertRowid));
+
+    sendJson(ctx.res, 201, {
+      subtask: {
+        ...row,
+        items,
+        done_count: items.filter((i) => i.done).length,
+        total_count: items.length,
+      },
+    });
+  });
+
+  router.patch('/api/tickets/:id/subtasks/:subtaskId', requireAuth, async (ctx) => {
+    const ticketId = Number(ctx.params.id);
+    const subtaskId = Number(ctx.params.subtaskId);
+    const existing = ctx.db
+      .prepare('SELECT * FROM ticket_subtasks WHERE id = ? AND ticket_id = ?')
+      .get(subtaskId, ticketId);
+    if (!existing) throw new HttpError(404, 'المهمة الفرعية غير موجودة');
+
+    const body = await readJsonBody(ctx.req);
+    const now = nowIso();
+    let title = existing.title;
+    let assigneeId = existing.assignee_id;
+    let items = safeParseArray(existing.checklist_json);
+
+    if (body.title !== undefined && String(body.title).trim()) {
+      title = String(body.title).trim();
+    }
+    if (body.assignee_id !== undefined) {
+      assigneeId = body.assignee_id ? Number(body.assignee_id) : null;
+    }
+    if (body.add_item !== undefined && String(body.add_item).trim()) {
+      const nextId = items.reduce((m, it) => Math.max(m, Number(it?.id || 0)), 0) + 1;
+      items.push({
+        id: nextId,
+        text: String(body.add_item).trim(),
+        done: false,
+        done_at: null,
+      });
+    }
+    if (body.toggle_item_id !== undefined) {
+      const targetId = Number(body.toggle_item_id);
+      items = items.map((it) => {
+        if (Number(it.id) !== targetId) return it;
+        const nextDone = body.done !== undefined ? Boolean(body.done) : !it.done;
+        return { ...it, done: nextDone, done_at: nextDone ? now : null };
+      });
+    }
+    if (body.select_all !== undefined) {
+      const markAll = Boolean(body.select_all);
+      items = items.map((it) => ({
+        ...it,
+        done: markAll,
+        done_at: markAll ? (it.done_at || now) : null,
+      }));
+    }
+
+    ctx.db
+      .prepare(`
+        UPDATE ticket_subtasks
+        SET title = ?, assignee_id = ?, checklist_json = ?, updated_at = ?
+        WHERE id = ?
+      `)
+      .run(title, assigneeId, JSON.stringify(items), now, subtaskId);
+
+    const row = ctx.db
+      .prepare(`
+        SELECT st.*, e.full_name AS assignee_name, e.avatar_color AS assignee_color
+        FROM ticket_subtasks st
+        LEFT JOIN employees e ON e.id = st.assignee_id
+        WHERE st.id = ?
+      `)
+      .get(subtaskId);
+
+    sendJson(ctx.res, 200, {
+      subtask: {
+        ...row,
+        items,
+        done_count: items.filter((i) => i.done).length,
+        total_count: items.length,
+      },
+    });
+  });
+
+  router.delete('/api/tickets/:id/subtasks/:subtaskId', requireAuth, requirePermission('manage_tasks'), (ctx) => {
+    const ticketId = Number(ctx.params.id);
+    const subtaskId = Number(ctx.params.subtaskId);
+    const existing = ctx.db
+      .prepare('SELECT id FROM ticket_subtasks WHERE id = ? AND ticket_id = ?')
+      .get(subtaskId, ticketId);
+    if (!existing) throw new HttpError(404, 'المهمة الفرعية غير موجودة');
+
+    ctx.db.prepare('DELETE FROM ticket_subtasks WHERE id = ?').run(subtaskId);
+    sendJson(ctx.res, 200, { deleted: true, id: subtaskId });
   });
 }

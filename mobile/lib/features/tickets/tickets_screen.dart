@@ -8,11 +8,13 @@ import 'ticket_detail_screen.dart';
 class TicketsScreen extends StatefulWidget {
   final MasarApiClient api;
   final Employee currentUser;
+  final bool mineOnly;
 
   const TicketsScreen({
     super.key,
     required this.api,
     required this.currentUser,
+    this.mineOnly = false,
   });
 
   @override
@@ -48,6 +50,7 @@ class _TicketsScreenState extends State<TicketsScreen> {
       final tickets = await widget.api.getTickets(
         status: _selectedStatus,
         search: _searchCtrl.text,
+        mine: widget.mineOnly,
       );
       if (!mounted) return;
       setState(() => _tickets = tickets);
@@ -167,13 +170,15 @@ class _TicketsScreenState extends State<TicketsScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _openCreateModal,
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('تذكرة جديدة'),
-      ),
+      floatingActionButton: (widget.currentUser.isManager || widget.currentUser.can('manage_tasks'))
+          ? FloatingActionButton.extended(
+              onPressed: _openCreateModal,
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('تذكرة جديدة'),
+            )
+          : null,
     );
   }
 }
@@ -245,7 +250,11 @@ class _TicketCard extends StatelessWidget {
                           const SizedBox(width: 6),
                         ],
                         Text(
-                          ticket.assigneeName ?? 'غير مسندة',
+                          ticket.assigneeName == null
+                              ? 'غير مسندة'
+                              : ticket.assistants.isEmpty
+                                  ? ticket.assigneeName!
+                                  : '${ticket.assigneeName!} (+${ticket.assistants.length})',
                           style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                         ),
                       ],
@@ -276,10 +285,10 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
   final _titleCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _requesterCtrl = TextEditingController();
-  final _contactCtrl = TextEditingController();
+  final _addressCtrl = TextEditingController();
   String _category = 'دعم تقني';
   String _priority = 'medium';
-  int? _assigneeId;
+  final List<int> _selectedTechIds = [];
   bool _saving = false;
 
   @override
@@ -287,7 +296,7 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
     _titleCtrl.dispose();
     _descCtrl.dispose();
     _requesterCtrl.dispose();
-    _contactCtrl.dispose();
+    _addressCtrl.dispose();
     super.dispose();
   }
 
@@ -295,14 +304,17 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
     try {
+      final primaryId = _selectedTechIds.isNotEmpty ? _selectedTechIds.first : null;
+      final assistantIds = _selectedTechIds.length > 1 ? _selectedTechIds.sublist(1) : <int>[];
       await widget.api.createTicket({
         'title': _titleCtrl.text.trim(),
         'description': _descCtrl.text.trim(),
         'requester_name': _requesterCtrl.text.trim(),
-        'requester_contact': _contactCtrl.text.trim(),
+        'client_address': _addressCtrl.text.trim(),
         'category': _category,
         'priority': _priority,
-        'assignee_id': _assigneeId,
+        'assignee_id': primaryId,
+        'assistant_ids': assistantIds,
       });
       if (!mounted) return;
       Navigator.of(context).pop(true);
@@ -316,6 +328,7 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final selectableEmps = widget.employees.where((e) => e.role != 'admin').toList();
     return Padding(
       padding: EdgeInsets.only(
         bottom: MediaQuery.of(context).viewInsets.bottom + 16,
@@ -330,27 +343,32 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('إنشاء تذكرة دعم فني جديدة', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 14),
+              const Text('إنشاء مهمة / تذكرة دعم جديدة', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 12),
               TextFormField(
                 controller: _titleCtrl,
-                decoration: const InputDecoration(labelText: 'عنوان المشكلة'),
-                validator: (v) => (v == null || v.trim().isEmpty) ? 'أدخل عنوان التذكرة' : null,
+                decoration: const InputDecoration(labelText: 'عنوان المهمة'),
+                validator: (v) => (v == null || v.trim().isEmpty) ? 'أدخل عنوان المهمة' : null,
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               TextFormField(
                 controller: _descCtrl,
                 maxLines: 3,
                 decoration: const InputDecoration(labelText: 'وصف المشكلة والتفاصيل'),
                 validator: (v) => (v == null || v.trim().isEmpty) ? 'أدخل وصفاً واضحاً للمشكلة' : null,
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               TextFormField(
                 controller: _requesterCtrl,
-                decoration: const InputDecoration(labelText: 'اسم مقدّم الطلب / القسم'),
+                decoration: const InputDecoration(labelText: 'اسم العميل / مقدّم الطلب'),
                 validator: (v) => (v == null || v.trim().isEmpty) ? 'أدخل اسم مقدّم الطلب' : null,
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _addressCtrl,
+                decoration: const InputDecoration(labelText: 'عنوان الموقع / الفرع (اختياري)'),
+              ),
+              const SizedBox(height: 10),
               Row(
                 children: [
                   Expanded(
@@ -376,22 +394,60 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
                   ),
                 ],
               ),
-              if (widget.employees.isNotEmpty) ...[
+              if (selectableEmps.isNotEmpty) ...[
                 const SizedBox(height: 12),
-                DropdownButtonFormField<int?>(
-                  initialValue: _assigneeId,
-                  decoration: const InputDecoration(labelText: 'إسناد إلى (اختياري)'),
-                  items: [
-                    const DropdownMenuItem<int?>(value: null, child: Text('تركها غير مسندة')),
-                    ...widget.employees.map((e) => DropdownMenuItem<int?>(value: e.id, child: Text(e.fullName))),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'اختر الفنيين (${_selectedTechIds.length})',
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        setState(() {
+                          if (_selectedTechIds.length == selectableEmps.length) {
+                            _selectedTechIds.clear();
+                          } else {
+                            _selectedTechIds
+                              ..clear()
+                              ..addAll(selectableEmps.map((e) => e.id));
+                          }
+                        });
+                      },
+                      child: Text(
+                        _selectedTechIds.length == selectableEmps.length ? 'مسح الكل' : 'اختيار الكل',
+                      ),
+                    ),
                   ],
-                  onChanged: (v) => setState(() => _assigneeId = v),
+                ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: selectableEmps.map((e) {
+                    final selected = _selectedTechIds.contains(e.id);
+                    final isPrimary = selected && _selectedTechIds.first == e.id;
+                    return FilterChip(
+                      selected: selected,
+                      avatar: EmployeeAvatar(name: e.fullName, hexColor: e.avatarColor, radius: 11),
+                      label: Text(isPrimary ? '${e.fullName} (أساسي)' : e.fullName),
+                      onSelected: (v) {
+                        setState(() {
+                          if (v) {
+                            if (!_selectedTechIds.contains(e.id)) _selectedTechIds.add(e.id);
+                          } else {
+                            _selectedTechIds.remove(e.id);
+                          }
+                        });
+                      },
+                    );
+                  }).toList(),
                 ),
               ],
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               FilledButton(
                 onPressed: _saving ? null : _submit,
-                child: _saving ? const CircularProgressIndicator(color: Colors.white) : const Text('حفظ وإرسال التذكرة'),
+                child: _saving ? const CircularProgressIndicator(color: Colors.white) : const Text('حفظ وإرسال المهمة'),
               ),
             ],
           ),

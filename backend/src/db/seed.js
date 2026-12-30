@@ -288,6 +288,37 @@ export function seedDatabase(db) {
   insertNote.run(ticketIds[0], empIds.agent3, 'تم فحص خادم SMTP وجارٍ إعادة ضبط الذاكرة المؤقتة.', 1, minsAgo(35).toISOString());
   insertNote.run(ticketIds[0], empIds.supervisor, 'تم إرسال الفني المساعد نور الدين لدعم الكابلات.', 1, minsAgo(25).toISOString());
 
+  // Per-technician subtasks with checklist points
+  const insertSubtask = db.prepare(`
+    INSERT INTO ticket_subtasks (ticket_id, assignee_id, title, checklist_json, created_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  insertSubtask.run(
+    ticketIds[0],
+    empIds.agent3,
+    'إصلاح خدمة SMTP والتحقق من الخادم',
+    JSON.stringify([
+      { id: 1, text: 'فحص سجل أخطاء خادم البريد', done: true, done_at: minsAgo(32).toISOString() },
+      { id: 2, text: 'إعادة تشغيل خدمة SMTP وموازنة الذاكرة', done: true, done_at: minsAgo(25).toISOString() },
+      { id: 3, text: 'اختبار الإرسال والاستقبال لقسم المالية', done: false, done_at: null },
+    ]),
+    empIds.supervisor,
+    minsAgo(45).toISOString(),
+    minsAgo(25).toISOString()
+  );
+  insertSubtask.run(
+    ticketIds[0],
+    empIds.agent4,
+    'فحص الكابلات ومصدر الطاقة الاحتياطي',
+    JSON.stringify([
+      { id: 1, text: 'التأكد من توصيلات الشبكة الرئيسية', done: true, done_at: minsAgo(20).toISOString() },
+      { id: 2, text: 'قياس جهد وحدة الطاقة الاحتياطية', done: false, done_at: null },
+    ]),
+    empIds.supervisor,
+    minsAgo(40).toISOString(),
+    minsAgo(20).toISOString()
+  );
+
   // Task report sample
   db.prepare(`
     INSERT INTO task_reports (ticket_id, author_id, summary, parts_used, recommendations, duration_minutes, client_status, created_at)
@@ -326,6 +357,11 @@ export function seedDatabase(db) {
   insertAtt.run(empIds.supervisor, today, `${today}T08:28:00.000Z`, null, 'present', 0, 30.0448, 31.2359, 49, 1, 'المقر الرئيسي للشركة — القاهرة', '');
   insertAtt.run(empIds.agent1, today, `${today}T08:52:00.000Z`, null, 'late', 0, 30.0451, 31.2361, 86, 1, 'المقر الرئيسي للشركة — القاهرة', 'تأخر 22 دقيقة');
   insertAtt.run(empIds.agent2, today, `${today}T08:30:00.000Z`, null, 'present', 0, 30.0442, 31.2355, 30, 1, 'المقر الرئيسي للشركة — القاهرة', '');
+  const d1 = new Date(now - 86_400_000).toISOString().slice(0, 10);
+  const d2 = new Date(now - 2 * 86_400_000).toISOString().slice(0, 10);
+  insertAtt.run(empIds.agent1, d1, `${d1}T08:27:00.000Z`, `${d1}T16:35:00.000Z`, 'present', 488, 30.0446, 31.2358, 24, 1, 'المقر الرئيسي للشركة — القاهرة', '');
+  insertAtt.run(empIds.agent1, d2, `${d2}T08:31:00.000Z`, `${d2}T16:40:00.000Z`, 'present', 489, 30.0443, 31.2354, 31, 1, 'المقر الرئيسي للشركة — القاهرة', '');
+  insertAtt.run(empIds.agent3, d1, `${d1}T15:56:00.000Z`, `${d1}T23:58:00.000Z`, 'present', 482, 30.0447, 31.2359, 38, 1, 'المقر الرئيسي للشركة — القاهرة', '');
 
   // Internal department requests (e.g., spare part from Procurement to Maintenance)
   const insertReq = db.prepare(`

@@ -7,7 +7,9 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Masar App</string>
+	<string>مسار</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>يستخدم تطبيق مسار موقعك لتسجيل الحضور داخل نطاق الشركة وتتبع مهام الدعم الفني الميدانية.</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

@@ -89,10 +89,24 @@ export function registerAttendanceRoutes(router) {
       `)
       .get(workDate);
 
+    const myHistory = ctx.db
+      .prepare(`
+        SELECT a.*, e.full_name AS employee_name, e.job_title, e.avatar_color,
+               s.name AS shift_name, s.start_time AS shift_start_time, s.end_time AS shift_end_time
+        FROM attendance a
+        JOIN employees e ON e.id = a.employee_id
+        LEFT JOIN shifts s ON s.id = e.shift_id
+        WHERE a.employee_id = ?
+        ORDER BY a.work_date DESC
+        LIMIT 14
+      `)
+      .all(ctx.user.id);
+
     sendJson(ctx.res, 200, {
       date: workDate,
       zone: zone || null,
       myToday: todayMine || null,
+      myHistory,
       summary: {
         totalLogged: summary.total_logged || 0,
         presentCount: summary.present_count || 0,
@@ -101,6 +115,24 @@ export function registerAttendanceRoutes(router) {
       },
       records,
     });
+  });
+
+  router.get('/api/employees/:id/attendance', requireAuth, (ctx) => {
+    const targetId = Number(ctx.params.id);
+    if (ctx.user.id !== targetId && ctx.user.role === 'agent') {
+      throw new HttpError(403, 'لا يمكنك عرض سجل حضور موظف آخر');
+    }
+    const history = ctx.db
+      .prepare(`
+        SELECT a.*, e.full_name AS employee_name, e.job_title, e.avatar_color
+        FROM attendance a
+        JOIN employees e ON e.id = a.employee_id
+        WHERE a.employee_id = ?
+        ORDER BY a.work_date DESC
+        LIMIT 20
+      `)
+      .all(targetId);
+    sendJson(ctx.res, 200, { records: history });
   });
 
   router.post('/api/attendance/check-in', requireAuth, async (ctx) => {

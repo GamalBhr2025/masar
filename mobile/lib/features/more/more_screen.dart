@@ -25,6 +25,13 @@ class MoreScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isMgr = currentUser.isManager;
+    final canDepts = isMgr || currentUser.can('manage_departments');
+    final canRequests = isMgr || currentUser.can('manage_internal_requests');
+    final canPerms = currentUser.can('manage_permissions');
+    final canEvals = isMgr || currentUser.can('view_evaluations');
+    final canEmps = isMgr || currentUser.can('manage_employees');
+
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
@@ -41,6 +48,11 @@ class MoreScreen extends StatelessWidget {
                     children: [
                       Text(currentUser.fullName, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
                       Text('${currentUser.jobTitle} • ${currentUser.departmentName ?? ""}', style: const TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+                      const SizedBox(height: 4),
+                      Text(
+                        'الوردية: ${currentUser.shiftName ?? "صباحية"} (${currentUser.shiftStartTime ?? "08:30"} – ${currentUser.shiftEndTime ?? "16:30"})',
+                        style: const TextStyle(fontSize: 12, color: AppColors.primaryDark, fontWeight: FontWeight.w600),
+                      ),
                     ],
                   ),
                 ),
@@ -54,66 +66,76 @@ class MoreScreen extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        _MenuCard(
-          icon: Icons.apartment_rounded,
-          color: AppColors.primary,
-          title: 'الأقسام ومديروها',
-          subtitle: 'عرض الأقسام، تعيين مدير لكل قسم، وإضافة أقسام جديدة',
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => DepartmentsScreen(api: api, currentUser: currentUser, initialTab: 0)),
+        if (canDepts) ...[
+          _MenuCard(
+            icon: Icons.apartment_rounded,
+            color: AppColors.primary,
+            title: 'الأقسام ومديروها',
+            subtitle: 'عرض الأقسام، تعيين مدير لكل قسم، وإضافة أقسام جديدة',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => DepartmentsScreen(api: api, currentUser: currentUser, initialTab: 0)),
+            ),
           ),
-        ),
-        const SizedBox(height: 10),
-        _MenuCard(
-          icon: Icons.swap_horiz_rounded,
-          color: AppColors.secondary,
-          title: 'الطلبات الداخلية بين الأقسام',
-          subtitle: 'طلب قطع غيار أو معدات وتحويل الطلب من قسم لقسم',
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => DepartmentsScreen(api: api, currentUser: currentUser, initialTab: 1)),
+          const SizedBox(height: 10),
+        ],
+        if (canRequests) ...[
+          _MenuCard(
+            icon: Icons.swap_horiz_rounded,
+            color: AppColors.secondary,
+            title: 'الطلبات الداخلية بين الأقسام',
+            subtitle: 'طلب قطع غيار أو معدات وتحويل الطلب من قسم لقسم',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => DepartmentsScreen(api: api, currentUser: currentUser, initialTab: 1)),
+            ),
           ),
-        ),
-        const SizedBox(height: 10),
-        _MenuCard(
-          icon: Icons.admin_panel_settings_outlined,
-          color: AppColors.purple,
-          title: 'إدارة صلاحيات الموظفين',
-          subtitle: 'تحديد وتعديل صلاحيات كل موظف بمفاتيح سهلة',
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => PermissionsScreen(api: api, currentUser: currentUser)),
+          const SizedBox(height: 10),
+        ],
+        if (canPerms) ...[
+          _MenuCard(
+            icon: Icons.admin_panel_settings_outlined,
+            color: AppColors.purple,
+            title: 'إدارة صلاحيات الموظفين',
+            subtitle: 'تحديد وتعديل صلاحيات كل موظف بمفاتيح سهلة',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => PermissionsScreen(api: api, currentUser: currentUser)),
+            ),
           ),
-        ),
-        const SizedBox(height: 10),
-        _MenuCard(
-          icon: Icons.analytics_outlined,
-          color: AppColors.warning,
-          title: 'تقييم أداء الفنيين وأسباب الرفض',
-          subtitle: 'متابعة المهام المنجزة والمرفوضة وتقارير الفنيين',
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => EvaluationsScreen(api: api)),
+          const SizedBox(height: 10),
+        ],
+        if (canEvals) ...[
+          _MenuCard(
+            icon: Icons.analytics_outlined,
+            color: AppColors.warning,
+            title: 'تقييم أداء الفنيين وأسباب الرفض',
+            subtitle: 'متابعة المهام المنجزة والمرفوضة وتقارير الفنيين',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => EvaluationsScreen(api: api)),
+            ),
           ),
-        ),
-        const SizedBox(height: 10),
-        _MenuCard(
-          icon: Icons.groups_outlined,
-          color: AppColors.success,
-          title: 'دليل الموظفين',
-          subtitle: 'عرض الفريق، الورديات، وإضافة موظف جديد',
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => Scaffold(
-                appBar: AppBar(title: const Text('دليل الموظفين')),
-                body: EmployeesScreen(api: api, currentUser: currentUser),
+          const SizedBox(height: 10),
+        ],
+        if (canEmps) ...[
+          _MenuCard(
+            icon: Icons.groups_outlined,
+            color: AppColors.success,
+            title: 'دليل الموظفين',
+            subtitle: 'البحث، تفاصيل الموظف، التقييم، سجل الحضور والصلاحيات',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => Scaffold(
+                  appBar: AppBar(title: const Text('دليل الموظفين')),
+                  body: EmployeesScreen(api: api, currentUser: currentUser),
+                ),
               ),
             ),
           ),
-        ),
-        const SizedBox(height: 10),
+          const SizedBox(height: 10),
+        ],
         _MenuCard(
           icon: Icons.notifications_outlined,
           color: AppColors.info,
           title: 'مركز الإشعارات والتذكيرات',
-          subtitle: 'تنبيهات المهام القريبة، الرفض، والطلبات الداخلية',
+          subtitle: 'تنبيهات مهامك، الرفض، والطلبات الداخلية',
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute(builder: (_) => NotificationsScreen(api: api, onUnreadChanged: onUnreadChanged)),
           ),

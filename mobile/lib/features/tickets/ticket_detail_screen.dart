@@ -25,6 +25,7 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
   List<TicketNote> _notes = [];
   List<TaskReport> _reports = [];
   List<TaskRejection> _rejections = [];
+  List<TaskSubtask> _subtasks = [];
   List<Employee> _employees = [];
   bool _loading = true;
   bool _sending = false;
@@ -50,7 +51,7 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
       _error = null;
     });
     try {
-      final (ticket, notes, reports, rejs) = await widget.api.getTicketDetail(widget.ticketId);
+      final (ticket, notes, reports, rejs, subtasks) = await widget.api.getTicketDetail(widget.ticketId);
       final emps = await widget.api.getEmployees();
       if (!mounted) return;
       setState(() {
@@ -58,6 +59,7 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
         _notes = notes;
         _reports = reports;
         _rejections = rejs;
+        _subtasks = subtasks;
         _employees = emps;
       });
     } on ApiException catch (e) {
@@ -65,6 +67,284 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
       setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _showEditTicketSheet() async {
+    final t = _ticket;
+    if (t == null) return;
+    final titleCtrl = TextEditingController(text: t.title);
+    final descCtrl = TextEditingController(text: t.description);
+    final reqCtrl = TextEditingController(text: t.requesterName);
+    final addrCtrl = TextEditingController(text: t.clientAddress);
+    String priority = t.priority;
+    String category = t.category;
+    final selectedTechs = <int>[
+      if (t.assigneeId != null) t.assigneeId!,
+      ...t.assistantIds,
+    ];
+    final selectableEmps = _employees.where((e) => e.role != 'admin').toList();
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+            left: 16,
+            right: 16,
+            top: 16,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('تعديل بيانات المهمة والفنيين', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 12),
+                TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'عنوان المهمة')),
+                const SizedBox(height: 10),
+                TextField(controller: descCtrl, maxLines: 3, decoration: const InputDecoration(labelText: 'الوصف')),
+                const SizedBox(height: 10),
+                TextField(controller: reqCtrl, decoration: const InputDecoration(labelText: 'اسم العميل / مقدم الطلب')),
+                const SizedBox(height: 10),
+                TextField(controller: addrCtrl, decoration: const InputDecoration(labelText: 'العنوان')),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: priority,
+                        decoration: const InputDecoration(labelText: 'الأولوية'),
+                        items: ['low', 'medium', 'high', 'critical']
+                            .map((p) => DropdownMenuItem(value: p, child: Text(MasarLabels.priority(p))))
+                            .toList(),
+                        onChanged: (v) => setS(() => priority = v ?? priority),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: ['دعم تقني', 'شبكات وخوادم', 'أنظمة وتطبيقات', 'أجهزة ومعدات', 'صلاحيات وحسابات', 'أمن المعلومات']
+                                .contains(category)
+                            ? category
+                            : 'دعم تقني',
+                        decoration: const InputDecoration(labelText: 'التصنيف'),
+                        items: ['دعم تقني', 'شبكات وخوادم', 'أنظمة وتطبيقات', 'أجهزة ومعدات', 'صلاحيات وحسابات', 'أمن المعلومات']
+                            .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                            .toList(),
+                        onChanged: (v) => setS(() => category = v ?? category),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('الفنيون المشاركون (${selectedTechs.length})', style: const TextStyle(fontWeight: FontWeight.w700)),
+                    TextButton(
+                      onPressed: () => setS(() {
+                        if (selectedTechs.length == selectableEmps.length) {
+                          selectedTechs.clear();
+                        } else {
+                          selectedTechs
+                            ..clear()
+                            ..addAll(selectableEmps.map((e) => e.id));
+                        }
+                      }),
+                      child: Text(selectedTechs.length == selectableEmps.length ? 'مسح الكل' : 'اختيار الكل'),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: selectableEmps.map((e) {
+                    final sel = selectedTechs.contains(e.id);
+                    final isPrimary = sel && selectedTechs.first == e.id;
+                    return FilterChip(
+                      selected: sel,
+                      avatar: EmployeeAvatar(name: e.fullName, hexColor: e.avatarColor, radius: 11),
+                      label: Text(isPrimary ? '${e.fullName} (أساسي)' : e.fullName),
+                      onSelected: (v) => setS(() {
+                        if (v) {
+                          if (!selectedTechs.contains(e.id)) selectedTechs.add(e.id);
+                        } else {
+                          selectedTechs.remove(e.id);
+                        }
+                      }),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 14),
+                FilledButton(
+                  onPressed: () async {
+                    if (titleCtrl.text.trim().isEmpty) return;
+                    final primaryId = selectedTechs.isNotEmpty ? selectedTechs.first : null;
+                    final assistantIds = selectedTechs.length > 1 ? selectedTechs.sublist(1) : <int>[];
+                    await widget.api.updateTicket(widget.ticketId, {
+                      'title': titleCtrl.text.trim(),
+                      'description': descCtrl.text.trim(),
+                      'requester_name': reqCtrl.text.trim(),
+                      'client_address': addrCtrl.text.trim(),
+                      'priority': priority,
+                      'category': category,
+                      'assignee_id': primaryId,
+                      'assistant_ids': assistantIds,
+                    });
+                    if (ctx.mounted) Navigator.pop(ctx, true);
+                  },
+                  child: const Text('حفظ التعديلات'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (saved == true) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تحديث بيانات المهمة بنجاح')));
+      _load();
+    }
+  }
+
+  Future<void> _showCreateSubtaskSheet() async {
+    final t = _ticket;
+    if (t == null) return;
+    final selectableEmps = _employees.where((e) => e.role != 'admin').toList();
+    int? assigneeId = t.assigneeId ?? selectableEmps.firstOrNull?.id;
+    final titleCtrl = TextEditingController();
+    final pointsCtrl = TextEditingController();
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+            left: 16,
+            right: 16,
+            top: 16,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('تخصيص مهمة فرعية لفني بنقاط تنفيذ', style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<int?>(
+                  initialValue: assigneeId,
+                  decoration: const InputDecoration(labelText: 'اختر الفني'),
+                  items: selectableEmps
+                      .map((e) => DropdownMenuItem<int?>(value: e.id, child: Text(e.fullName)))
+                      .toList(),
+                  onChanged: (v) => setS(() => assigneeId = v),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: titleCtrl,
+                  decoration: const InputDecoration(labelText: 'عنوان المهمة الخاصة بالفني *'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: pointsCtrl,
+                  maxLines: 4,
+                  decoration: const InputDecoration(
+                    labelText: 'نقاط التنفيذ (كل نقطة في سطر منفصل)',
+                    hintText: 'مثال:\nفحص الكابلات\nتحديث النظام\nاختبار التشغيل',
+                  ),
+                ),
+                const SizedBox(height: 14),
+                FilledButton(
+                  onPressed: () async {
+                    if (titleCtrl.text.trim().isEmpty) return;
+                    final lines = pointsCtrl.text
+                        .split('\n')
+                        .map((l) => l.trim())
+                        .where((l) => l.isNotEmpty)
+                        .toList();
+                    await widget.api.createSubtask(
+                      widget.ticketId,
+                      title: titleCtrl.text.trim(),
+                      assigneeId: assigneeId,
+                      items: lines,
+                    );
+                    if (ctx.mounted) Navigator.pop(ctx, true);
+                  },
+                  child: const Text('إضافة المهمة والنقاط'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (saved == true) _load();
+  }
+
+  Future<void> _toggleCheckItem(TaskSubtask st, SubtaskCheckItem item, bool nextDone) async {
+    try {
+      final updated = await widget.api.updateSubtask(
+        widget.ticketId,
+        st.id,
+        toggleItemId: item.id,
+        done: nextDone,
+      );
+      if (!mounted) return;
+      setState(() {
+        _subtasks = _subtasks.map((s) => s.id == updated.id ? updated : s).toList();
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  Future<void> _selectAllItems(TaskSubtask st, bool markAll) async {
+    try {
+      final updated = await widget.api.updateSubtask(widget.ticketId, st.id, selectAll: markAll);
+      if (!mounted) return;
+      setState(() {
+        _subtasks = _subtasks.map((s) => s.id == updated.id ? updated : s).toList();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(markAll ? 'تم تأكيد الانتهاء من جميع نقاط "${st.title}"' : 'تم إلغاء تحديد النقاط'),
+        ),
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  Future<void> _addPointDialog(TaskSubtask st) async {
+    final ctrl = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('إضافة نقطة جديدة'),
+        content: TextField(
+          controller: ctrl,
+          decoration: const InputDecoration(hintText: 'اكتب النقطة المطلوب تنفيذها...'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('إضافة')),
+        ],
+      ),
+    );
+    if (text != null && text.isNotEmpty) {
+      final updated = await widget.api.updateSubtask(widget.ticketId, st.id, addItem: text);
+      if (!mounted) return;
+      setState(() {
+        _subtasks = _subtasks.map((s) => s.id == updated.id ? updated : s).toList();
+      });
     }
   }
 
@@ -294,7 +574,15 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(t == null ? 'تفاصيل المهمة' : t.ticketNumber),
-        actions: [IconButton(onPressed: _load, icon: const Icon(Icons.refresh_rounded))],
+        actions: [
+          if (canManage && t != null)
+            IconButton(
+              tooltip: 'تعديل المهمة',
+              onPressed: _showEditTicketSheet,
+              icon: const Icon(Icons.edit_outlined),
+            ),
+          IconButton(onPressed: _load, icon: const Icon(Icons.refresh_rounded)),
+        ],
       ),
       body: _loading && t == null
           ? const Center(child: CircularProgressIndicator())
@@ -367,6 +655,120 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
                               ),
                             ),
                           ),
+                          const SizedBox(height: 14),
+                          SectionHeader(
+                            title: 'مهام الفنيين ونقاط التنفيذ (${_subtasks.length})',
+                            actionLabel: '+ تخصيص لفني',
+                            onAction: _showCreateSubtaskSheet,
+                          ),
+                          const SizedBox(height: 6),
+                          if (_subtasks.isEmpty)
+                            Card(
+                              child: Padding(
+                                padding: const EdgeInsets.all(14),
+                                child: Text(
+                                  'لم يتم تخصيص نقاط فرعية للفنيين بعد. اضغط "+ تخصيص لفني" لتقسيم المهمة.',
+                                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                                ),
+                              ),
+                            )
+                          else
+                            ..._subtasks.map(
+                              (st) => Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: Card(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(14),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            EmployeeAvatar(name: st.assigneeName, hexColor: st.assigneeColor, radius: 16),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(st.title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
+                                                  Text(
+                                                    'الفني: ${st.assigneeName} • ${st.doneCount}/${st.totalCount} مكتمل',
+                                                    style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            StatusBadge(
+                                              label: st.allDone ? 'مكتمل' : '${st.doneCount}/${st.totalCount}',
+                                              color: st.allDone ? AppColors.success : AppColors.primary,
+                                              backgroundColor: st.allDone ? AppColors.successSoft : AppColors.primarySoft,
+                                            ),
+                                          ],
+                                        ),
+                                        if (st.totalCount > 0) ...[
+                                          const SizedBox(height: 8),
+                                          ClipRRect(
+                                            borderRadius: BorderRadius.circular(6),
+                                            child: LinearProgressIndicator(
+                                              value: st.doneCount / st.totalCount,
+                                              minHeight: 6,
+                                              backgroundColor: AppColors.border,
+                                              color: st.allDone ? AppColors.success : AppColors.primary,
+                                            ),
+                                          ),
+                                        ],
+                                        const SizedBox(height: 6),
+                                        Row(
+                                          children: [
+                                            if (st.items.isNotEmpty)
+                                              TextButton.icon(
+                                                onPressed: () => _selectAllItems(st, !st.allDone),
+                                                icon: Icon(
+                                                  st.allDone ? Icons.remove_done_rounded : Icons.done_all_rounded,
+                                                  size: 17,
+                                                ),
+                                                label: Text(st.allDone ? 'إلغاء تحديد الكل' : 'اختيار الكل'),
+                                              ),
+                                            TextButton.icon(
+                                              onPressed: () => _addPointDialog(st),
+                                              icon: const Icon(Icons.add_task_rounded, size: 17),
+                                              label: const Text('إضافة نقطة'),
+                                            ),
+                                            const Spacer(),
+                                            if (canManage)
+                                              IconButton(
+                                                tooltip: 'حذف المهمة الفرعية',
+                                                onPressed: () async {
+                                                  await widget.api.deleteSubtask(widget.ticketId, st.id);
+                                                  _load();
+                                                },
+                                                icon: const Icon(Icons.delete_outline_rounded, size: 19, color: AppColors.danger),
+                                              ),
+                                          ],
+                                        ),
+                                        ...st.items.map(
+                                          (item) => CheckboxListTile(
+                                            dense: true,
+                                            contentPadding: EdgeInsets.zero,
+                                            value: item.done,
+                                            activeColor: AppColors.success,
+                                            title: Text(
+                                              item.text,
+                                              style: TextStyle(
+                                                fontSize: 13.5,
+                                                decoration: item.done ? TextDecoration.lineThrough : null,
+                                                color: item.done ? AppColors.textMuted : AppColors.textPrimary,
+                                              ),
+                                            ),
+                                            onChanged: (v) => _toggleCheckItem(st, item, v ?? false),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
                           const SizedBox(height: 12),
                           Card(
                             child: Padding(

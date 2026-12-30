@@ -3,6 +3,7 @@ import '../../core/models/models.dart';
 import '../../core/services/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common_widgets.dart';
+import 'employee_detail_screen.dart';
 
 class EmployeesScreen extends StatefulWidget {
   final MasarApiClient api;
@@ -23,6 +24,7 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
   List<Department> _departments = [];
   List<Shift> _shifts = [];
   int? _selectedDeptId;
+  final _searchCtrl = TextEditingController();
   bool _loading = true;
   String? _error;
 
@@ -30,6 +32,12 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -40,7 +48,10 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
     try {
       final depts = await widget.api.getDepartments();
       final shifts = await widget.api.getShifts();
-      final emps = await widget.api.getEmployees(departmentId: _selectedDeptId);
+      final emps = await widget.api.getEmployees(
+        departmentId: _selectedDeptId,
+        search: _searchCtrl.text,
+      );
       if (!mounted) return;
       setState(() {
         _departments = depts;
@@ -71,9 +82,29 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final managerIds = _departments.map((d) => d.managerId).whereType<int>().toSet();
+
     return Scaffold(
       body: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: TextField(
+              controller: _searchCtrl,
+              onSubmitted: (_) => _load(),
+              decoration: InputDecoration(
+                hintText: 'ابحث بالاسم أو الكود أو المسمى الوظيفي...',
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: IconButton(
+                  onPressed: () {
+                    _searchCtrl.clear();
+                    _load();
+                  },
+                  icon: const Icon(Icons.clear_rounded),
+                ),
+              ),
+            ),
+          ),
           if (_departments.isNotEmpty)
             SizedBox(
               height: 52,
@@ -113,100 +144,127 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
                 ? const Center(child: CircularProgressIndicator())
                 : _error != null && _employees.isEmpty
                     ? ErrorBanner(message: _error!, onRetry: _load)
-                    : RefreshIndicator(
-                        onRefresh: _load,
-                        child: ListView.separated(
-                          padding: const EdgeInsets.fromLTRB(16, 6, 16, 90),
-                          itemCount: _employees.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 10),
-                          itemBuilder: (_, idx) {
-                            final e = _employees[idx];
-                            return Card(
-                              child: Padding(
-                                padding: const EdgeInsets.all(14),
-                                child: Row(
-                                  children: [
-                                    EmployeeAvatar(
-                                      name: e.fullName,
-                                      hexColor: e.avatarColor,
-                                      radius: 24,
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
+                    : _employees.isEmpty
+                        ? const EmptyState(icon: Icons.person_search_outlined, message: 'لا يوجد موظفون مطابقون للبحث')
+                        : RefreshIndicator(
+                            onRefresh: _load,
+                            child: ListView.separated(
+                              padding: const EdgeInsets.fromLTRB(16, 6, 16, 90),
+                              itemCount: _employees.length,
+                              separatorBuilder: (_, _) => const SizedBox(height: 10),
+                              itemBuilder: (_, idx) {
+                                final e = _employees[idx];
+                                final isDeptMgr = managerIds.contains(e.id);
+                                return Card(
+                                  clipBehavior: Clip.antiAlias,
+                                  child: InkWell(
+                                    onTap: () async {
+                                      await Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => EmployeeDetailScreen(
+                                            api: widget.api,
+                                            employee: e,
+                                            currentUser: widget.currentUser,
+                                            departments: _departments,
+                                            shifts: _shifts,
+                                            isDepartmentManager: isDeptMgr,
+                                          ),
+                                        ),
+                                      );
+                                      _load();
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(14),
+                                      child: Row(
                                         children: [
-                                          Row(
-                                            children: [
-                                              Expanded(
-                                                child: Text(
-                                                  e.fullName,
+                                          EmployeeAvatar(
+                                            name: e.fullName,
+                                            hexColor: e.avatarColor,
+                                            radius: 24,
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Row(
+                                                  children: [
+                                                    Expanded(
+                                                      child: Text(
+                                                        e.fullName,
+                                                        style: const TextStyle(
+                                                          fontWeight: FontWeight.w700,
+                                                          fontSize: 15,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    StatusBadge(
+                                                      label: MasarLabels.role(e.role),
+                                                      color: MasarLabels.roleColor(e.role),
+                                                      backgroundColor: MasarLabels.roleBg(e.role),
+                                                    ),
+                                                  ],
+                                                ),
+                                                const SizedBox(height: 4),
+                                                Text(
+                                                  '${e.jobTitle} • ${e.departmentName ?? "بدون قسم"}',
                                                   style: const TextStyle(
-                                                    fontWeight: FontWeight.w700,
-                                                    fontSize: 15,
+                                                    fontSize: 13,
+                                                    color: AppColors.textSecondary,
                                                   ),
                                                 ),
-                                              ),
-                                              StatusBadge(
-                                                label: MasarLabels.role(e.role),
-                                                color: MasarLabels.roleColor(e.role),
-                                                backgroundColor: MasarLabels.roleBg(e.role),
-                                              ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            '${e.jobTitle} • ${e.departmentName ?? "بدون قسم"}',
-                                            style: const TextStyle(
-                                              fontSize: 13,
-                                              color: AppColors.textSecondary,
+                                                const SizedBox(height: 6),
+                                                Wrap(
+                                                  spacing: 8,
+                                                  runSpacing: 4,
+                                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                                  children: [
+                                                    Text(
+                                                      e.employeeCode,
+                                                      style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+                                                    ),
+                                                    if (isDeptMgr)
+                                                      const StatusBadge(
+                                                        label: 'مدير قسم',
+                                                        color: AppColors.warning,
+                                                        backgroundColor: AppColors.warningSoft,
+                                                      ),
+                                                    Text(
+                                                      '${e.activeTickets} مهام نشطة',
+                                                      style: const TextStyle(
+                                                        fontSize: 11.5,
+                                                        color: AppColors.primary,
+                                                        fontWeight: FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                    Text(
+                                                      MasarLabels.employeeStatus(e.status),
+                                                      style: TextStyle(
+                                                        fontSize: 11.5,
+                                                        color: e.status == 'active'
+                                                            ? AppColors.success
+                                                            : AppColors.warning,
+                                                        fontWeight: FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ],
                                             ),
                                           ),
-                                          const SizedBox(height: 6),
-                                          Wrap(
-                                            spacing: 10,
-                                            children: [
-                                              Text(
-                                                e.employeeCode,
-                                                style: const TextStyle(
-                                                  fontSize: 11.5,
-                                                  color: AppColors.textMuted,
-                                                ),
-                                              ),
-                                              Text(
-                                                '${e.activeTickets} تذاكر نشطة',
-                                                style: const TextStyle(
-                                                  fontSize: 11.5,
-                                                  color: AppColors.primary,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                              Text(
-                                                MasarLabels.employeeStatus(e.status),
-                                                style: TextStyle(
-                                                  fontSize: 11.5,
-                                                  color: e.status == 'active'
-                                                      ? AppColors.success
-                                                      : AppColors.warning,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
+                                          const Icon(Icons.chevron_left_rounded, color: AppColors.textMuted),
                                         ],
                                       ),
                                     ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
           ),
         ],
       ),
-      floatingActionButton: widget.currentUser.isManager
+      floatingActionButton: widget.currentUser.isManager || widget.currentUser.can('manage_employees')
           ? FloatingActionButton.extended(
               onPressed: _openAddEmployee,
               backgroundColor: AppColors.primary,

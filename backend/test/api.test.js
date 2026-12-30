@@ -233,3 +233,61 @@ test('per-employee permission toggle grants view_map dynamically', async () => {
   });
   assert.equal(denied.status, 403);
 });
+
+test('edit ticket, multi-technician subtasks, checklist toggle and select_all', async () => {
+  const edited = await api('/api/tickets/1', {
+    method: 'PATCH',
+    token: supervisorToken,
+    body: {
+      title: 'توقف خادم البريد الداخلي — تحديث عاجل',
+      client_address: 'شارع طلعت حرب، الدور 4',
+      assignee_id: 5,
+      assistant_ids: [3, 6],
+    },
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.data.ticket.assistant_ids.length, 2);
+  assert.equal(edited.data.ticket.client_address, 'شارع طلعت حرب، الدور 4');
+
+  const created = await api('/api/tickets/1/subtasks', {
+    method: 'POST',
+    token: supervisorToken,
+    body: {
+      assignee_id: 3,
+      title: 'اختبار الشبكة الداخلية بعد الصيانة',
+      items: ['فحص Ping', 'فحص DNS', 'توقيع العميل'],
+    },
+  });
+  assert.equal(created.status, 201);
+  const subId = created.data.subtask.id;
+  assert.equal(created.data.subtask.total_count, 3);
+  assert.equal(created.data.subtask.done_count, 0);
+
+  const toggled = await api(`/api/tickets/1/subtasks/${subId}`, {
+    method: 'PATCH',
+    token: agentToken,
+    body: { toggle_item_id: 1, done: true },
+  });
+  assert.equal(toggled.status, 200);
+  assert.equal(toggled.data.subtask.done_count, 1);
+
+  const allDone = await api(`/api/tickets/1/subtasks/${subId}`, {
+    method: 'PATCH',
+    token: agentToken,
+    body: { select_all: true },
+  });
+  assert.equal(allDone.status, 200);
+  assert.equal(allDone.data.subtask.done_count, 3);
+
+  const addedItem = await api(`/api/tickets/1/subtasks/${subId}`, {
+    method: 'PATCH',
+    token: agentToken,
+    body: { add_item: 'تصوير الجهاز بعد العمل' },
+  });
+  assert.equal(addedItem.status, 200);
+  assert.equal(addedItem.data.subtask.total_count, 4);
+
+  const detail = await api('/api/tickets/1', { token: supervisorToken });
+  assert.equal(detail.status, 200);
+  assert.ok(detail.data.subtasks.length >= 3);
+});

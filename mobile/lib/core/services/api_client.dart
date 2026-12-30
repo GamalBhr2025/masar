@@ -75,6 +75,8 @@ class MasarApiClient {
           res = await _client
               .patch(uri, headers: _headers, body: jsonEncode(body ?? {}))
               .timeout(const Duration(seconds: 10));
+        case 'DELETE':
+          res = await _client.delete(uri, headers: _headers).timeout(const Duration(seconds: 10));
         default:
           throw ApiException('طريقة طلب غير مدعومة');
       }
@@ -209,8 +211,22 @@ class MasarApiClient {
     return Employee.fromJson(data['employee'] as Map<String, dynamic>);
   }
 
+  Future<Employee> updateEmployee(int id, Map<String, dynamic> payload) async {
+    if (_demo != null) return _demo!.updateEmployee(id, payload);
+    final data = await _request('PATCH', '/api/employees/$id', body: payload);
+    return Employee.fromJson(data['employee'] as Map<String, dynamic>);
+  }
+
+  Future<List<AttendanceRecord>> getEmployeeAttendance(int employeeId) async {
+    if (_demo != null) return _demo!.getEmployeeAttendance(employeeId);
+    final data = await _request('GET', '/api/employees/$employeeId/attendance');
+    return (data['records'] as List<dynamic>? ?? [])
+        .map((e) => AttendanceRecord.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
   Future<List<Ticket>> getTickets({String? status, String? search, bool mine = false}) async {
-    if (_demo != null) return _demo!.getTickets(status: status, search: search);
+    if (_demo != null) return _demo!.getTickets(status: status, search: search, mine: mine);
     final query = <String, String>{};
     if (status != null && status.isNotEmpty) query['status'] = status;
     if (search != null && search.trim().isNotEmpty) query['search'] = search.trim();
@@ -221,7 +237,7 @@ class MasarApiClient {
         .toList();
   }
 
-  Future<(Ticket, List<TicketNote>, List<TaskReport>, List<TaskRejection>)> getTicketDetail(int id) async {
+  Future<(Ticket, List<TicketNote>, List<TaskReport>, List<TaskRejection>, List<TaskSubtask>)> getTicketDetail(int id) async {
     if (_demo != null) return _demo!.getTicketDetail(id);
     final data = await _request('GET', '/api/tickets/$id');
     return (
@@ -229,7 +245,59 @@ class MasarApiClient {
       (data['notes'] as List<dynamic>).map((e) => TicketNote.fromJson(e as Map<String, dynamic>)).toList(),
       (data['reports'] as List<dynamic>? ?? []).map((e) => TaskReport.fromJson(e as Map<String, dynamic>)).toList(),
       (data['rejections'] as List<dynamic>? ?? []).map((e) => TaskRejection.fromJson(e as Map<String, dynamic>)).toList(),
+      (data['subtasks'] as List<dynamic>? ?? []).map((e) => TaskSubtask.fromJson(e as Map<String, dynamic>)).toList(),
     );
+  }
+
+  Future<TaskSubtask> createSubtask(int ticketId, {required String title, int? assigneeId, List<String> items = const []}) async {
+    if (_demo != null) return _demo!.createSubtask(ticketId, title: title, assigneeId: assigneeId, items: items);
+    final data = await _request('POST', '/api/tickets/$ticketId/subtasks', body: {
+      'title': title,
+      'assignee_id': assigneeId,
+      'items': items,
+    });
+    return TaskSubtask.fromJson(data['subtask'] as Map<String, dynamic>);
+  }
+
+  Future<TaskSubtask> updateSubtask(
+    int ticketId,
+    int subtaskId, {
+    int? toggleItemId,
+    bool? done,
+    bool? selectAll,
+    String? addItem,
+    String? title,
+    int? assigneeId,
+  }) async {
+    if (_demo != null) {
+      return _demo!.updateSubtask(
+        ticketId,
+        subtaskId,
+        toggleItemId: toggleItemId,
+        done: done,
+        selectAll: selectAll,
+        addItem: addItem,
+        title: title,
+        assigneeId: assigneeId,
+      );
+    }
+    final payload = <String, dynamic>{};
+    if (toggleItemId != null) payload['toggle_item_id'] = toggleItemId;
+    if (done != null) payload['done'] = done;
+    if (selectAll != null) payload['select_all'] = selectAll;
+    if (addItem != null) payload['add_item'] = addItem;
+    if (title != null) payload['title'] = title;
+    if (assigneeId != null) payload['assignee_id'] = assigneeId;
+    final data = await _request('PATCH', '/api/tickets/$ticketId/subtasks/$subtaskId', body: payload);
+    return TaskSubtask.fromJson(data['subtask'] as Map<String, dynamic>);
+  }
+
+  Future<void> deleteSubtask(int ticketId, int subtaskId) async {
+    if (_demo != null) {
+      _demo!.deleteSubtask(ticketId, subtaskId);
+      return;
+    }
+    await _request('DELETE', '/api/tickets/$ticketId/subtasks/$subtaskId');
   }
 
   Future<Ticket> createTicket(Map<String, dynamic> payload) async {

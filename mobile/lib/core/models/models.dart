@@ -322,6 +322,70 @@ class TaskRejection {
       );
 }
 
+class SubtaskCheckItem {
+  final int id;
+  final String text;
+  final bool done;
+  final String? doneAt;
+
+  const SubtaskCheckItem({
+    required this.id,
+    required this.text,
+    required this.done,
+    this.doneAt,
+  });
+
+  factory SubtaskCheckItem.fromJson(Map<String, dynamic> j) => SubtaskCheckItem(
+        id: (j['id'] ?? 0) as int,
+        text: (j['text'] ?? '') as String,
+        done: (j['done'] ?? false) as bool,
+        doneAt: j['done_at'] as String?,
+      );
+}
+
+class TaskSubtask {
+  final int id;
+  final int ticketId;
+  final int? assigneeId;
+  final String assigneeName;
+  final String assigneeColor;
+  final String title;
+  final List<SubtaskCheckItem> items;
+  final int doneCount;
+  final int totalCount;
+
+  const TaskSubtask({
+    required this.id,
+    required this.ticketId,
+    this.assigneeId,
+    required this.assigneeName,
+    required this.assigneeColor,
+    required this.title,
+    required this.items,
+    required this.doneCount,
+    required this.totalCount,
+  });
+
+  bool get allDone => totalCount > 0 && doneCount == totalCount;
+
+  factory TaskSubtask.fromJson(Map<String, dynamic> j) {
+    final items = (j['items'] as List<dynamic>? ?? [])
+        .map((e) => SubtaskCheckItem.fromJson(e as Map<String, dynamic>))
+        .toList();
+    return TaskSubtask(
+      id: (j['id'] ?? 0) as int,
+      ticketId: (j['ticket_id'] ?? 0) as int,
+      assigneeId: j['assignee_id'] as int?,
+      assigneeName: (j['assignee_name'] ?? 'غير محدد') as String,
+      assigneeColor: (j['assignee_color'] ?? '#0F766E') as String,
+      title: (j['title'] ?? '') as String,
+      items: items,
+      doneCount: (j['done_count'] ?? items.where((i) => i.done).length) as int,
+      totalCount: (j['total_count'] ?? items.length) as int,
+    );
+  }
+}
+
 class Ticket {
   final int id;
   final String ticketNumber;

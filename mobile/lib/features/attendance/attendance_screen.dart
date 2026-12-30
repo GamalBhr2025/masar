@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../../core/models/models.dart';
 import '../../core/services/api_client.dart';
+import '../../core/services/location_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common_widgets.dart';
 
@@ -21,12 +22,16 @@ class AttendanceScreen extends StatefulWidget {
 class _AttendanceScreenState extends State<AttendanceScreen> {
   bool _loading = true;
   bool _acting = false;
+  bool _locating = false;
+  bool _useRealGps = false;
   bool _simulateInside = true;
+  LocationResult? _realGps;
   String? _error;
   GeofenceZone? _zone;
   Map<String, dynamic>? _myToday;
   Map<String, dynamic> _summary = {};
   List<AttendanceRecord> _records = [];
+  List<AttendanceRecord> _myHistory = [];
   List<LeaveRequest> _leaves = [];
 
   @override
@@ -36,15 +41,43 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   }
 
   double get _currentLat {
+    if (_useRealGps && _realGps != null) return _realGps!.lat;
     final z = _zone;
     if (z == null) return 30.0444;
     return _simulateInside ? z.lat + 0.0003 : z.lat + 0.012;
   }
 
   double get _currentLng {
+    if (_useRealGps && _realGps != null) return _realGps!.lng;
     final z = _zone;
     if (z == null) return 31.2357;
     return _simulateInside ? z.lng + 0.0002 : z.lng + 0.010;
+  }
+
+  Future<void> _captureRealGps() async {
+    setState(() => _locating = true);
+    try {
+      final pos = await LocationService.getCurrentPosition();
+      if (!mounted) return;
+      setState(() {
+        _realGps = pos;
+        _useRealGps = true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'تم التقاط GPS الفعلي (${pos.lat.toStringAsFixed(5)}, ${pos.lng.toStringAsFixed(5)}) — الدقة ±${pos.accuracyMeters.round()}م',
+          ),
+        ),
+      );
+    } on LocationException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(backgroundColor: AppColors.danger, content: Text(e.message)),
+      );
+    } finally {
+      if (mounted) setState(() => _locating = false);
+    }
   }
 
   int get _distanceToZone {
@@ -65,12 +98,16 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       final recs = (att['records'] as List<dynamic>? ?? [])
           .map((e) => AttendanceRecord.fromJson(e as Map<String, dynamic>))
           .toList();
+      final hist = (att['myHistory'] as List<dynamic>? ?? [])
+          .map((e) => AttendanceRecord.fromJson(e as Map<String, dynamic>))
+          .toList();
       final rawZone = att['zone'];
       setState(() {
         _zone = rawZone == null ? null : GeofenceZone.fromJson(rawZone as Map<String, dynamic>);
         _myToday = att['myToday'] as Map<String, dynamic>?;
         _summary = (att['summary'] as Map<String, dynamic>?) ?? {};
         _records = recs;
+        _myHistory = hist;
         _leaves = leaves;
       });
     } on ApiException catch (e) {
@@ -159,6 +196,24 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  try {
+                    final pos = await LocationService.getCurrentPosition();
+                    latCtrl.text = pos.lat.toStringAsFixed(6);
+                    lngCtrl.text = pos.lng.toStringAsFixed(6);
+                  } on LocationException catch (e) {
+                    if (ctx.mounted) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                        SnackBar(backgroundColor: AppColors.danger, content: Text(e.message)),
+                      );
+                    }
+                  }
+                },
+                icon: const Icon(Icons.my_location_rounded, size: 18),
+                label: const Text('تحديد مركز الزون من موقعي الحالي (GPS)'),
               ),
               const SizedBox(height: 10),
               TextField(
@@ -295,16 +350,34 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 8,
+                      runSpacing: 6,
                       children: [
+                        ActionChip(
+                          avatar: _locating
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.gps_fixed_rounded, size: 16, color: AppColors.primary),
+                          label: Text(_useRealGps ? 'GPS الفعلي (مفعّل)' : 'التقاط GPS الفعلي'),
+                          onPressed: _locating ? null : _captureRealGps,
+                        ),
                         ChoiceChip(
                           label: const Text('محاكاة: داخل الزون'),
-                          selected: _simulateInside,
-                          onSelected: (_) => setState(() => _simulateInside = true),
+                          selected: !_useRealGps && _simulateInside,
+                          onSelected: (_) => setState(() {
+                            _useRealGps = false;
+                            _simulateInside = true;
+                          }),
                         ),
                         ChoiceChip(
                           label: const Text('محاكاة: خارج الزون'),
-                          selected: !_simulateInside,
-                          onSelected: (_) => setState(() => _simulateInside = false),
+                          selected: !_useRealGps && !_simulateInside,
+                          onSelected: (_) => setState(() {
+                            _useRealGps = false;
+                            _simulateInside = false;
+                          }),
                         ),
                       ],
                     ),
@@ -363,36 +436,67 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(child: _MiniStat(label: 'حاضرون', value: '${_summary['presentCount'] ?? 0}', color: AppColors.success)),
-              const SizedBox(width: 8),
-              Expanded(child: _MiniStat(label: 'متأخرون', value: '${_summary['lateCount'] ?? 0}', color: AppColors.warning)),
-              const SizedBox(width: 8),
-              Expanded(child: _MiniStat(label: 'إجازة', value: '${_summary['leaveCount'] ?? 0}', color: AppColors.purple)),
-            ],
-          ),
-          const SizedBox(height: 14),
-          const SectionHeader(title: 'سجل اليوم'),
+          const SectionHeader(title: 'أوقات حضوري وانصرافي'),
           const SizedBox(height: 8),
-          ..._records.map((r) => Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Card(
-                  child: ListTile(
-                    leading: EmployeeAvatar(name: r.employeeName, hexColor: r.avatarColor),
-                    title: Text(r.employeeName, style: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: Text(
-                      'حضور: ${MasarLabels.formatIsoTime(r.checkIn)} • ${r.distanceMeters != null ? "داخل الزون (${r.distanceMeters} م)" : ""}',
-                      style: const TextStyle(fontSize: 12.5),
-                    ),
-                    trailing: StatusBadge(
-                      label: MasarLabels.attendanceStatus(r.status),
-                      color: r.status == 'present' ? AppColors.success : AppColors.warning,
-                      backgroundColor: r.status == 'present' ? AppColors.successSoft : AppColors.warningSoft,
+          if (_myHistory.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(14),
+                child: Text('لا توجد سجلات حضور سابقة لك بعد.', style: TextStyle(color: AppColors.textSecondary)),
+              ),
+            )
+          else
+            ..._myHistory.map((r) => Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.access_time_filled_rounded, color: AppColors.primary),
+                      title: Text(r.workDate, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Text(
+                        'حضور: ${MasarLabels.formatIsoTime(r.checkIn)}  •  انصراف: ${MasarLabels.formatIsoTime(r.checkOut)}${r.workMinutes > 0 ? "  •  ${MasarLabels.formatMinutes(r.workMinutes)}" : ""}',
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                      trailing: StatusBadge(
+                        label: MasarLabels.attendanceStatus(r.status),
+                        color: r.status == 'present' ? AppColors.success : AppColors.warning,
+                        backgroundColor: r.status == 'present' ? AppColors.successSoft : AppColors.warningSoft,
+                      ),
                     ),
                   ),
-                ),
-              )),
+                )),
+          if (widget.currentUser.isManager) ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(child: _MiniStat(label: 'حاضرون', value: '${_summary['presentCount'] ?? 0}', color: AppColors.success)),
+                const SizedBox(width: 8),
+                Expanded(child: _MiniStat(label: 'متأخرون', value: '${_summary['lateCount'] ?? 0}', color: AppColors.warning)),
+                const SizedBox(width: 8),
+                Expanded(child: _MiniStat(label: 'إجازة', value: '${_summary['leaveCount'] ?? 0}', color: AppColors.purple)),
+              ],
+            ),
+            const SizedBox(height: 14),
+            const SectionHeader(title: 'سجل حضور الفريق اليوم'),
+            const SizedBox(height: 8),
+            ..._records.map((r) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Card(
+                    child: ListTile(
+                      leading: EmployeeAvatar(name: r.employeeName, hexColor: r.avatarColor),
+                      title: Text(r.employeeName, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Text(
+                        'حضور: ${MasarLabels.formatIsoTime(r.checkIn)} • ${r.distanceMeters != null ? "داخل الزون (${r.distanceMeters} م)" : ""}',
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                      trailing: StatusBadge(
+                        label: MasarLabels.attendanceStatus(r.status),
+                        color: r.status == 'present' ? AppColors.success : AppColors.warning,
+                        backgroundColor: r.status == 'present' ? AppColors.successSoft : AppColors.warningSoft,
+                      ),
+                    ),
+                  ),
+                )),
+          ],
         ],
       ),
     );

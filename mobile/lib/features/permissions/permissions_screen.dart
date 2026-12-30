@@ -7,11 +7,13 @@ import '../../core/widgets/common_widgets.dart';
 class PermissionsScreen extends StatefulWidget {
   final MasarApiClient api;
   final Employee currentUser;
+  final int? initialEmployeeId;
 
   const PermissionsScreen({
     super.key,
     required this.api,
     required this.currentUser,
+    this.initialEmployeeId,
   });
 
   @override
@@ -38,7 +40,12 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
       final emps = await widget.api.getEmployees();
       final defs = await widget.api.getPermissionDefinitions();
       if (!mounted) return;
-      final first = emps.firstWhere((e) => e.role != 'admin', orElse: () => emps.first);
+      final first = widget.initialEmployeeId != null
+          ? emps.firstWhere(
+              (e) => e.id == widget.initialEmployeeId,
+              orElse: () => emps.first,
+            )
+          : emps.firstWhere((e) => e.role != 'admin', orElse: () => emps.first);
       setState(() {
         _employees = emps;
         _defs = defs;

@@ -21,11 +21,13 @@ class MasarDemoBackend {
   late List<Map<String, dynamic>> _leaves;
   late List<Map<String, dynamic>> _internalRequests;
   late List<Map<String, dynamic>> _notifications;
+  late List<Map<String, dynamic>> _subtasks;
 
   int _nextTicketId = 6;
   int _nextNoteId = 4;
   int _nextReportId = 2;
   int _nextRejId = 2;
+  int _nextSubtaskId = 3;
   int _nextEmpId = 7;
   int _nextDeptId = 5;
   int _nextReqId = 3;
@@ -657,6 +659,34 @@ class MasarDemoBackend {
         'created_at': ago(50),
       },
     ];
+
+    _subtasks = [
+      {
+        'id': 1,
+        'ticket_id': 1,
+        'assignee_id': 5,
+        'assignee_name': 'عمر فاروق',
+        'assignee_color': '#B45309',
+        'title': 'إصلاح خدمة SMTP والتحقق من الخادم',
+        'items': [
+          {'id': 1, 'text': 'فحص سجل أخطاء خادم البريد', 'done': true, 'done_at': ago(32)},
+          {'id': 2, 'text': 'إعادة تشغيل خدمة SMTP وموازنة الذاكرة', 'done': true, 'done_at': ago(25)},
+          {'id': 3, 'text': 'اختبار الإرسال والاستقبال لقسم المالية', 'done': false, 'done_at': null},
+        ],
+      },
+      {
+        'id': 2,
+        'ticket_id': 1,
+        'assignee_id': 6,
+        'assignee_name': 'نور الدين سامي',
+        'assignee_color': '#047857',
+        'title': 'فحص الكابلات ومصدر الطاقة الاحتياطي',
+        'items': [
+          {'id': 1, 'text': 'التأكد من توصيلات الشبكة الرئيسية', 'done': true, 'done_at': ago(20)},
+          {'id': 2, 'text': 'قياس جهد وحدة الطاقة الاحتياطية', 'done': false, 'done_at': null},
+        ],
+      },
+    ];
   }
 
   Ticket _hydrateTicket(Map<String, dynamic> raw) {
@@ -842,8 +872,49 @@ class MasarDemoBackend {
     return emp;
   }
 
-  List<Ticket> getTickets({String? status, String? search}) {
+  Employee updateEmployee(int id, Map<String, dynamic> p) {
+    final idx = _employees.indexWhere((e) => e.id == id);
+    final old = _employees[idx];
+    final dept = p.containsKey('department_id')
+        ? _departments.where((d) => d.id == p['department_id']).firstOrNull
+        : null;
+    final shift = p.containsKey('shift_id')
+        ? _shifts.where((s) => s.id == p['shift_id']).firstOrNull
+        : null;
+    final updated = Employee(
+      id: old.id,
+      employeeCode: old.employeeCode,
+      fullName: (p['full_name'] ?? old.fullName) as String,
+      email: (p['email'] ?? old.email) as String,
+      phone: (p['phone'] ?? old.phone) as String,
+      role: (p['role'] ?? old.role) as String,
+      jobTitle: (p['job_title'] ?? old.jobTitle) as String,
+      departmentId: p.containsKey('department_id') ? dept?.id : old.departmentId,
+      departmentName: p.containsKey('department_id') ? dept?.name : old.departmentName,
+      shiftId: p.containsKey('shift_id') ? shift?.id : old.shiftId,
+      shiftName: p.containsKey('shift_id') ? shift?.name : old.shiftName,
+      shiftStartTime: p.containsKey('shift_id') ? shift?.startTime : old.shiftStartTime,
+      shiftEndTime: p.containsKey('shift_id') ? shift?.endTime : old.shiftEndTime,
+      status: (p['status'] ?? old.status) as String,
+      avatarColor: old.avatarColor,
+      activeTickets: old.activeTickets,
+      currentLat: old.currentLat,
+      currentLng: old.currentLng,
+      permissions: old.permissions,
+    );
+    _employees[idx] = updated;
+    if (currentUser?.id == id) currentUser = updated;
+    return updated;
+  }
+
+  List<Ticket> getTickets({String? status, String? search, bool mine = false}) {
+    final u = currentUser;
     return _tickets.where((t) {
+      if (u != null && (mine || (u.role == 'agent' && !u.can('manage_tasks')))) {
+        final assistants = (t['assistant_ids'] as List<dynamic>? ?? []);
+        final isMine = t['assignee_id'] == u.id || assistants.contains(u.id);
+        if (!isMine) return false;
+      }
       if (status != null && status.isNotEmpty && t['status'] != status) return false;
       if (search != null && search.trim().isNotEmpty) {
         final s = search.trim().toLowerCase();
@@ -856,18 +927,24 @@ class MasarDemoBackend {
     }).map(_hydrateTicket).toList();
   }
 
-  (Ticket, List<TicketNote>, List<TaskReport>, List<TaskRejection>) getTicketDetail(int id) {
+  (Ticket, List<TicketNote>, List<TaskReport>, List<TaskRejection>, List<TaskSubtask>) getTicketDetail(int id) {
     final raw = _tickets.firstWhere((t) => t['id'] == id);
     final notes = _notes.where((n) => n['ticket_id'] == id).map(TicketNote.fromJson).toList();
     final reports = _reports.where((r) => r['ticket_id'] == id).map(TaskReport.fromJson).toList();
     final rejs = _rejections.where((r) => r['ticket_id'] == id).map(TaskRejection.fromJson).toList();
-    return (_hydrateTicket(raw), notes, reports, rejs);
+    final subs = _subtasks.where((s) => s['ticket_id'] == id).map(TaskSubtask.fromJson).toList();
+    return (_hydrateTicket(raw), notes, reports, rejs, subs);
   }
 
   Ticket createTicket(Map<String, dynamic> p) {
     final id = _nextTicketId++;
     final assignee = _employees.where((e) => e.id == p['assignee_id']).firstOrNull;
     final sup = _employees.where((e) => e.id == (p['supervisor_id'] ?? currentUser?.id)).firstOrNull;
+    final assistants = (p['assistant_ids'] as List<dynamic>? ?? [])
+        .map((e) => e as int)
+        .where((aid) => aid != assignee?.id)
+        .toSet()
+        .toList();
     final now = DateTime.now();
     final raw = <String, dynamic>{
       'id': id,
@@ -890,7 +967,7 @@ class MasarDemoBackend {
       'assignee_id': assignee?.id,
       'assignee_name': assignee?.fullName,
       'assignee_color': assignee?.avatarColor,
-      'assistant_ids': <int>[],
+      'assistant_ids': assistants,
       'rejection_reason': '',
       'transfer_history': <Map<String, dynamic>>[],
       'sla_state': 'on_track',
@@ -908,15 +985,99 @@ class MasarDemoBackend {
   Ticket updateTicket(int id, Map<String, dynamic> p) {
     final idx = _tickets.indexWhere((t) => t['id'] == id);
     final updated = Map<String, dynamic>.from(_tickets[idx]);
-    if (p.containsKey('status')) updated['status'] = p['status'];
+    for (final k in ['title', 'description', 'category', 'priority', 'status', 'requester_name', 'requester_contact', 'client_address']) {
+      if (p.containsKey(k)) updated[k] = p[k];
+    }
     if (p.containsKey('assignee_id')) {
       final assignee = _employees.where((e) => e.id == p['assignee_id']).firstOrNull;
       updated['assignee_id'] = assignee?.id;
       updated['assignee_name'] = assignee?.fullName;
       updated['assignee_color'] = assignee?.avatarColor;
     }
+    if (p.containsKey('assistant_ids') && p['assistant_ids'] is List) {
+      final primaryId = updated['assignee_id'];
+      updated['assistant_ids'] = (p['assistant_ids'] as List<dynamic>)
+          .map((e) => e as int)
+          .where((aid) => aid != primaryId)
+          .toSet()
+          .toList();
+    }
     _tickets[idx] = updated;
     return _hydrateTicket(updated);
+  }
+
+  TaskSubtask createSubtask(int ticketId, {required String title, int? assigneeId, List<String> items = const []}) {
+    final id = _nextSubtaskId++;
+    final emp = _employees.where((e) => e.id == assigneeId).firstOrNull;
+    final checklist = <Map<String, dynamic>>[];
+    for (var i = 0; i < items.length; i++) {
+      final txt = items[i].trim();
+      if (txt.isEmpty) continue;
+      checklist.add({'id': i + 1, 'text': txt, 'done': false, 'done_at': null});
+    }
+    final raw = <String, dynamic>{
+      'id': id,
+      'ticket_id': ticketId,
+      'assignee_id': emp?.id,
+      'assignee_name': emp?.fullName ?? 'غير محدد',
+      'assignee_color': emp?.avatarColor ?? '#0F766E',
+      'title': title,
+      'items': checklist,
+    };
+    _subtasks = [..._subtasks, raw];
+    return TaskSubtask.fromJson(raw);
+  }
+
+  TaskSubtask updateSubtask(
+    int ticketId,
+    int subtaskId, {
+    int? toggleItemId,
+    bool? done,
+    bool? selectAll,
+    String? addItem,
+    String? title,
+    int? assigneeId,
+  }) {
+    final idx = _subtasks.indexWhere((s) => s['id'] == subtaskId && s['ticket_id'] == ticketId);
+    final raw = Map<String, dynamic>.from(_subtasks[idx]);
+    final items = (raw['items'] as List<dynamic>)
+        .map((e) => Map<String, dynamic>.from(e as Map<String, dynamic>))
+        .toList();
+    final now = DateTime.now().toIso8601String();
+
+    if (title != null && title.trim().isNotEmpty) raw['title'] = title.trim();
+    if (assigneeId != null) {
+      final emp = _employees.where((e) => e.id == assigneeId).firstOrNull;
+      raw['assignee_id'] = emp?.id;
+      raw['assignee_name'] = emp?.fullName ?? 'غير محدد';
+      raw['assignee_color'] = emp?.avatarColor ?? '#0F766E';
+    }
+    if (addItem != null && addItem.trim().isNotEmpty) {
+      final nextId = items.fold<int>(0, (m, it) => (it['id'] as int) > m ? (it['id'] as int) : m) + 1;
+      items.add({'id': nextId, 'text': addItem.trim(), 'done': false, 'done_at': null});
+    }
+    if (toggleItemId != null) {
+      for (final it in items) {
+        if (it['id'] == toggleItemId) {
+          final next = done ?? !(it['done'] == true);
+          it['done'] = next;
+          it['done_at'] = next ? now : null;
+        }
+      }
+    }
+    if (selectAll != null) {
+      for (final it in items) {
+        it['done'] = selectAll;
+        it['done_at'] = selectAll ? (it['done_at'] ?? now) : null;
+      }
+    }
+    raw['items'] = items;
+    _subtasks[idx] = raw;
+    return TaskSubtask.fromJson(raw);
+  }
+
+  void deleteSubtask(int ticketId, int subtaskId) {
+    _subtasks = _subtasks.where((s) => !(s['id'] == subtaskId && s['ticket_id'] == ticketId)).toList();
   }
 
   Ticket updateFieldStatus(int id, String fieldStatus, {String rejectionReason = ''}) {
@@ -1102,6 +1263,10 @@ class MasarDemoBackend {
     final u = currentUser ?? _employees.first;
     final today = DateTime.now().toIso8601String().substring(0, 10);
     final myToday = _attendance.where((a) => a['employee_id'] == u.id && a['work_date'] == today).firstOrNull;
+    final myHistory = _attendance.where((a) => a['employee_id'] == u.id).toList();
+    final visibleRecords = u.role == 'agent'
+        ? myHistory
+        : _attendance.where((a) => a['work_date'] == today).toList();
     return {
       'date': today,
       'zone': {
@@ -1113,13 +1278,21 @@ class MasarDemoBackend {
         'radius_meters': _zone.radiusMeters,
       },
       'myToday': myToday,
+      'myHistory': myHistory,
       'summary': {
-        'presentCount': _attendance.where((a) => a['status'] == 'present').length,
-        'lateCount': _attendance.where((a) => a['status'] == 'late').length,
-        'leaveCount': _attendance.where((a) => a['status'] == 'leave').length,
+        'presentCount': _attendance.where((a) => a['work_date'] == today && a['status'] == 'present').length,
+        'lateCount': _attendance.where((a) => a['work_date'] == today && a['status'] == 'late').length,
+        'leaveCount': _attendance.where((a) => a['work_date'] == today && a['status'] == 'leave').length,
       },
-      'records': _attendance,
+      'records': visibleRecords,
     };
+  }
+
+  List<AttendanceRecord> getEmployeeAttendance(int employeeId) {
+    return _attendance
+        .where((a) => a['employee_id'] == employeeId)
+        .map(AttendanceRecord.fromJson)
+        .toList();
   }
 
   String checkIn({double? lat, double? lng}) {
