@@ -34,6 +34,15 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
   int? _selectedBranchId;
   bool _attachCompressedPhoto = false;
   bool _submitting = false;
+  late String _preferredDate = DateTime.now().toIso8601String().substring(0, 10);
+  String _preferredTime = '09:00';
+
+  static const List<String> _timeSlots = ['09:00', '11:00', '13:00', '15:00', '17:00', 'urgent'];
+
+  late final List<DateTime> _availableDays = List.generate(
+    14,
+    (i) => DateTime.now().add(Duration(days: i)),
+  );
 
   @override
   void initState() {
@@ -84,7 +93,9 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
         'description': _descCtrl.text.trim(),
         'branch_id': branch?.id,
         'branch_name': branch?.name ?? 'الفرع الرئيسي',
-        'priority': _priority,
+        'priority': _preferredTime == 'urgent' ? 'critical' : _priority,
+        'preferred_date': _preferredDate,
+        'preferred_time': _preferredTime,
         if (_attachCompressedPhoto)
           'attachments': [
             {
@@ -258,6 +269,29 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                         const SizedBox(height: 4),
                         Text('${t['description'] ?? ''}', style: const TextStyle(fontSize: 13, color: AppColors.textSecondary)),
                         const Divider(height: 16),
+                        if ((t['preferred_date']?.toString() ?? '').isNotEmpty || (t['preferred_time']?.toString() ?? '').isNotEmpty) ...[
+                          Row(
+                            children: [
+                              const Icon(Icons.event_available_rounded, size: 16, color: AppColors.primary),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  t['preferred_time'] == 'urgent'
+                                      ? 'الموعد: طارئ فوراً'
+                                      : 'الموعد المطلوب: ${t['preferred_date'] ?? ''} — الساعة ${t['preferred_time'] ?? ''}',
+                                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.primary),
+                                ),
+                              ),
+                              if (t['appointment_status'] == 'confirmed')
+                                const StatusBadge(label: 'مؤكد', color: AppColors.success, backgroundColor: AppColors.successSoft)
+                              else if (t['appointment_status'] == 'rescheduled')
+                                const StatusBadge(label: 'موعد بديل', color: AppColors.warning, backgroundColor: AppColors.warningSoft),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                        ],
+                        _ClientProgressStepper(fieldStatus: fieldStatus),
+                        const SizedBox(height: 8),
                         Wrap(
                           spacing: 10,
                           runSpacing: 6,
@@ -282,6 +316,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
   }
 
   Widget _buildNewRequestTab() {
+    const dayNames = ['ن', 'ث', 'ر', 'خ', 'ج', 'س', 'ح'];
     return SingleChildScrollView(
       padding: const EdgeInsets.all(14),
       child: Card(
@@ -290,7 +325,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('تقديم طلب صيانة جديد للفرع', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const Text('تقديم طلب صيانة وحجز موعد', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
               const SizedBox(height: 12),
               if (_branches.isNotEmpty)
                 DropdownButtonFormField<int?>(
@@ -305,6 +340,43 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
               TextField(controller: _titleCtrl, decoration: const InputDecoration(labelText: 'عنوان المشكلة / العطل *')),
               const SizedBox(height: 10),
               TextField(controller: _descCtrl, maxLines: 3, decoration: const InputDecoration(labelText: 'وصف العطل بالتفصيل *')),
+              const SizedBox(height: 12),
+              const Text('اختر اليوم المناسب للزيارة:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: _availableDays.map((d) {
+                    final iso = d.toIso8601String().substring(0, 10);
+                    final sel = _preferredDate == iso;
+                    return Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: ChoiceChip(
+                        label: Text('${dayNames[d.weekday - 1]} ${d.day}/${d.month}'),
+                        selected: sel,
+                        onSelected: (_) => setState(() => _preferredDate = iso),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              const Text('اختر الساعة المناسبة:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: _timeSlots.map((slot) {
+                  final sel = _preferredTime == slot;
+                  final label = slot == 'urgent' ? 'طارئ فوراً' : slot;
+                  return ChoiceChip(
+                    label: Text(label, textDirection: slot == 'urgent' ? TextDirection.rtl : TextDirection.ltr),
+                    selected: sel,
+                    selectedColor: slot == 'urgent' ? AppColors.dangerSoft : AppColors.primarySoft,
+                    onSelected: (_) => setState(() => _preferredTime = slot),
+                  );
+                }).toList(),
+              ),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 initialValue: _priority,
@@ -352,7 +424,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
               FilledButton.icon(
                 onPressed: _submitting ? null : _submitRequest,
                 icon: const Icon(Icons.send_rounded),
-                label: const Text('إرسال طلب الصيانة'),
+                label: const Text('إرسال طلب الصيانة وحجز الموعد'),
               ),
             ],
           ),
@@ -408,3 +480,65 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
     );
   }
 }
+
+class _ClientProgressStepper extends StatelessWidget {
+  final String fieldStatus;
+  const _ClientProgressStepper({required this.fieldStatus});
+
+  int get _step {
+    switch (fieldStatus) {
+      case 'assigned':
+      case 'accepted':
+        return 1;
+      case 'en_route':
+      case 'started_trip':
+        return 2;
+      case 'arrived':
+      case 'work_started':
+        return 3;
+      case 'completed':
+      case 'departed':
+        return 4;
+      default:
+        return 0;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const labels = ['تم الاستلام', 'تحديد الفني', 'في الطريق', 'جاري العمل', 'مكتمل'];
+    final active = _step;
+    return Row(
+      children: List.generate(labels.length, (i) {
+        final done = i <= active;
+        return Expanded(
+          child: Column(
+            children: [
+              Container(
+                height: 4,
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+                decoration: BoxDecoration(
+                  color: done ? AppColors.primary : AppColors.border,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                labels[i],
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: done ? FontWeight.w700 : FontWeight.w500,
+                  color: done ? AppColors.primary : AppColors.textMuted,
+                ),
+              ),
+            ],
+          ),
+        );
+      }),
+    );
+  }
+}
+

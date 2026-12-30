@@ -113,6 +113,7 @@ export function registerClientRoutes(router) {
       .prepare(`
         SELECT t.id, t.ticket_number, t.title, t.description, t.priority, t.status, t.field_status,
                t.client_branch_name, t.client_contact_name, t.client_address,
+               t.preferred_date, t.preferred_time, t.appointment_status, t.appointment_note,
                s.full_name AS accepted_by_name,
                a.full_name AS technician_name,
                (SELECT COUNT(*) FROM task_media m WHERE m.ticket_id = t.id AND m.deleted_at IS NULL) AS media_count,
@@ -148,6 +149,9 @@ export function registerClientRoutes(router) {
     const branchName = String(body.branch_name || branch?.name || 'الفرع الرئيسي').trim();
     const address = String(body.client_address || branch?.address || '').trim();
     const contactName = String(body.contact_name || ctx.user.full_name).trim();
+    const preferredDate = String(body.preferred_date || '').slice(0, 10);
+    const preferredTime = String(body.preferred_time || '').trim();
+    const appointmentStatus = preferredTime === 'urgent' ? 'urgent' : (preferredDate ? 'pending' : 'none');
 
     const info = ctx.db
       .prepare(`
@@ -155,8 +159,9 @@ export function registerClientRoutes(router) {
           (ticket_number, title, description, category, priority, status, field_status,
            requester_name, requester_contact, client_address, client_lat, client_lng,
            client_branch_name, client_contact_name,
+           preferred_date, preferred_time, appointment_status, appointment_note,
            created_by, sla_response_due_at, sla_resolve_due_at, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 'open', 'assigned', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, 'open', 'assigned', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
       `)
       .run(
         ticketNumber,
@@ -171,6 +176,9 @@ export function registerClientRoutes(router) {
         branch?.lng ?? null,
         branchName,
         contactName,
+        preferredDate,
+        preferredTime,
+        appointmentStatus,
         ctx.user.id,
         sla.slaResponseDueAt,
         sla.slaResolveDueAt,
@@ -216,12 +224,15 @@ export function registerClientRoutes(router) {
     const managers = ctx.db
       .prepare("SELECT id FROM employees WHERE role IN ('admin', 'supervisor') AND status != 'inactive'")
       .all();
+    const apptText = preferredTime === 'urgent'
+      ? ' • طارئ فوراً'
+      : (preferredDate ? ` • الموعد: ${preferredDate} ${preferredTime}` : '');
     for (const m of managers) {
       createNotification(ctx.db, {
         employeeId: m.id,
         title: `طلب صيانة جديد من عميل (${ticketNumber})`,
-        body: `${client?.company_name || ctx.user.full_name} — ${branchName}: ${String(body.title).trim()}`,
-        kind: priority === 'critical' ? 'sla' : 'ticket',
+        body: `${client?.company_name || ctx.user.full_name} — ${branchName}: ${String(body.title).trim()}${apptText}`,
+        kind: priority === 'critical' || preferredTime === 'urgent' ? 'sla' : 'ticket',
         referenceId: ticketId,
       });
     }
@@ -229,8 +240,44 @@ export function registerClientRoutes(router) {
     const ticket = ctx.db.prepare('SELECT * FROM tickets WHERE id = ?').get(ticketId);
     sendJson(ctx.res, 201, {
       ticket: { ...ticket, media_count: mediaCount },
-      message: 'تم إرسال طلب الصيانة بنجاح وسيتم متابعته من قِبل الفريق الفني.',
+      message: 'تم إرسال طلب الصيانة وتحديد الموعد بنجاح وسيتم متابعته من قِبل الفريق الفني.',
     });
+  });
+
+  // Supervisor/Admin confirms or reschedules client maintenance appointment
+  router.patch('/api/client/tickets/:id/appointment', requireAuth, requireRoles('admin', 'supervisor'), async (ctx) => {
+    const id = Number(ctx.params.id);
+    const existing = ctx.db.prepare('SELECT * FROM tickets WHERE id = ?').get(id);
+    if (!existing) throw new HttpError(404, 'الطلب غير موجود');
+    const body = await readJsonBody(ctx.req);
+    const nextDate = String(body.preferred_date ?? existing.preferred_date ?? '').slice(0, 10);
+    const nextTime = String(body.preferred_time ?? existing.preferred_time ?? '').trim();
+    const nextStatus = ['confirmed', 'rescheduled', 'pending'].includes(body.appointment_status)
+      ? body.appointment_status
+      : 'confirmed';
+    const note = String(body.appointment_note || '').trim();
+
+    ctx.db
+      .prepare(`
+        UPDATE tickets
+        SET preferred_date = ?, preferred_time = ?, appointment_status = ?, appointment_note = ?,
+            supervisor_id = COALESCE(supervisor_id, ?), updated_at = ?
+        WHERE id = ?
+      `)
+      .run(nextDate, nextTime, nextStatus, note, ctx.user.id, nowIso(), id);
+
+    if (existing.created_by) {
+      createNotification(ctx.db, {
+        employeeId: existing.created_by,
+        title: nextStatus === 'rescheduled' ? 'تم اقتراح موعد صيانة بديل' : 'تم تأكيد موعد الصيانة',
+        body: `${existing.ticket_number}: ${nextDate} الساعة ${nextTime}${note ? ` — ${note}` : ''}`,
+        kind: 'ticket',
+        referenceId: id,
+      });
+    }
+
+    const updated = ctx.db.prepare('SELECT * FROM tickets WHERE id = ?').get(id);
+    sendJson(ctx.res, 200, { ticket: updated, message: 'تم تحديث موعد الصيانة وإشعار العميل' });
   });
 
   // Media retention, warning & structured backup manifest (Admin only)

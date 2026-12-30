@@ -1,0 +1,6 @@
+-keep class io.flutter.** { *; }
+-keep class com.masar.masar_app.** { *; }
+-keep class com.baseflow.geolocator.** { *; }
+-dontwarn java.lang.invoke.StringConcatFactory
+-dontwarn javax.annotation.**
+-dontwarn org.slf4j.**

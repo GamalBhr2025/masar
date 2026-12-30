@@ -58,6 +58,15 @@ export function createApp({ dbPath, seed = true } = {}) {
       return;
     }
 
+    const requiredAppKey = process.env.APP_CLIENT_KEY;
+    if (requiredAppKey && url.pathname !== '/api/health') {
+      const providedKey = req.headers['x-masar-app-key'];
+      if (providedKey !== requiredAppKey) {
+        sendJson(res, 403, { error: 'هذا الخادم مخصص لنسخة تطبيق مسار الرسمية فقط' });
+        return;
+      }
+    }
+
     const query = {};
     for (const [k, v] of url.searchParams.entries()) {
       query[k] = v;

@@ -43,8 +43,11 @@ class MasarApiClient {
     if (token == null) _demo = null;
   }
 
+  static const String _appKey = String.fromEnvironment('APP_KEY', defaultValue: '');
+
   Map<String, String> get _headers => {
         'Content-Type': 'application/json; charset=utf-8',
+        if (_appKey.isNotEmpty) 'X-Masar-App-Key': _appKey,
         if (_token != null) 'Authorization': 'Bearer $_token',
       };
 

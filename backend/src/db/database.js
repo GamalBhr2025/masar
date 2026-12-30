@@ -355,6 +355,10 @@ export function migrate(db) {
   ensureColumn(db, 'tickets', 'client_lng', 'REAL');
   ensureColumn(db, 'tickets', 'client_branch_name', "TEXT DEFAULT ''");
   ensureColumn(db, 'tickets', 'client_contact_name', "TEXT DEFAULT ''");
+  ensureColumn(db, 'tickets', 'preferred_date', "TEXT DEFAULT ''");
+  ensureColumn(db, 'tickets', 'preferred_time', "TEXT DEFAULT ''");
+  ensureColumn(db, 'tickets', 'appointment_status', "TEXT DEFAULT 'pending'");
+  ensureColumn(db, 'tickets', 'appointment_note', "TEXT DEFAULT ''");
   ensureColumn(db, 'tickets', 'supervisor_id', 'INTEGER');
   ensureColumn(db, 'tickets', 'assistant_ids_json', "TEXT DEFAULT '[]'");
   ensureColumn(db, 'tickets', 'rejection_reason', "TEXT DEFAULT ''");

@@ -377,16 +377,17 @@ class _LoginScreenState extends State<LoginScreen> {
                                   : const Text('دخول إلى مسار'),
                             ),
                             const SizedBox(height: 10),
-                            OutlinedButton.icon(
-                              onPressed: _loading
-                                  ? null
-                                  : () {
-                                      final user = widget.api.startDemoMode(_emailCtrl.text.trim());
-                                      widget.onLoggedIn(user);
-                                    },
-                              icon: const Icon(Icons.play_arrow_rounded),
-                              label: const Text('تجربة سريعة بدون خادم (بيانات تجريبية)'),
-                            ),
+                            if (const bool.fromEnvironment('ALLOW_DEMO', defaultValue: true))
+                              OutlinedButton.icon(
+                                onPressed: _loading
+                                    ? null
+                                    : () {
+                                        final user = widget.api.startDemoMode(_emailCtrl.text.trim());
+                                        widget.onLoggedIn(user);
+                                      },
+                                icon: const Icon(Icons.play_arrow_rounded),
+                                label: const Text('تجربة سريعة بدون خادم (بيانات تجريبية)'),
+                              ),
                             const SizedBox(height: 6),
                             TextButton.icon(
                               onPressed: _loading ? null : _openRegisterRequestSheet,
@@ -397,45 +398,47 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 18),
-                    const Text(
-                      'حسابات تجريبية سريعة (كلمة المرور: Masar@2026)',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        ActionChip(
-                          avatar: const Icon(Icons.admin_panel_settings_outlined, size: 18),
-                          label: const Text('مدير النظام'),
-                          onPressed: () => _fillDemo('admin@masar.local'),
-                        ),
-                        ActionChip(
-                          avatar: const Icon(Icons.supervisor_account_outlined, size: 18),
-                          label: const Text('مشرف الدعم'),
-                          onPressed: () => _fillDemo('supervisor@masar.local'),
-                        ),
-                        ActionChip(
-                          avatar: const Icon(Icons.engineering_outlined, size: 18),
-                          label: const Text('فني دعم'),
-                          onPressed: () => _fillDemo('agent@masar.local'),
-                        ),
-                        ActionChip(
-                          avatar: const Icon(Icons.account_balance_wallet_outlined, size: 18),
-                          label: const Text('محاسب'),
-                          onPressed: () => _fillDemo('accountant@masar.local'),
-                        ),
-                        ActionChip(
-                          avatar: const Icon(Icons.storefront_outlined, size: 18),
-                          label: const Text('عميل'),
-                          onPressed: () => _fillDemo('client@masar.local'),
-                        ),
-                      ],
-                    ),
+                    if (const bool.fromEnvironment('ALLOW_DEMO', defaultValue: true)) ...[
+                      const SizedBox(height: 18),
+                      const Text(
+                        'حسابات تجريبية سريعة (كلمة المرور: Masar@2026)',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ActionChip(
+                            avatar: const Icon(Icons.admin_panel_settings_outlined, size: 18),
+                            label: const Text('مدير النظام'),
+                            onPressed: () => _fillDemo('admin@masar.local'),
+                          ),
+                          ActionChip(
+                            avatar: const Icon(Icons.supervisor_account_outlined, size: 18),
+                            label: const Text('مشرف الدعم'),
+                            onPressed: () => _fillDemo('supervisor@masar.local'),
+                          ),
+                          ActionChip(
+                            avatar: const Icon(Icons.engineering_outlined, size: 18),
+                            label: const Text('فني دعم'),
+                            onPressed: () => _fillDemo('agent@masar.local'),
+                          ),
+                          ActionChip(
+                            avatar: const Icon(Icons.account_balance_wallet_outlined, size: 18),
+                            label: const Text('محاسب'),
+                            onPressed: () => _fillDemo('accountant@masar.local'),
+                          ),
+                          ActionChip(
+                            avatar: const Icon(Icons.storefront_outlined, size: 18),
+                            label: const Text('عميل'),
+                            onPressed: () => _fillDemo('client@masar.local'),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
