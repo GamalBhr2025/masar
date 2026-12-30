@@ -496,7 +496,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                     : TabBarView(
                         children: [
                           _buildAttendanceTab(),
-                          ScheduleGridTab(api: widget.api),
+                          ScheduleGridTab(api: widget.api, currentUser: widget.currentUser),
                           if (showLeaves) _buildLeavesTab(),
                         ],
                       ),

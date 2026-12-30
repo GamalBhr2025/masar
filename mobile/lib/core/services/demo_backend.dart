@@ -1799,33 +1799,72 @@ class MasarDemoBackend {
 
   List<LeaveRequest> getLeaves() => _leaves.map(LeaveRequest.fromJson).toList();
 
+  final Map<String, Map<String, dynamic>> _schedulePlans = {};
+  final List<Map<String, dynamic>> _scheduleRequests = [];
+
   Map<String, dynamic> getAttendanceSchedule({String? startDate, int days = 7}) {
     final start = startDate != null
         ? DateTime.parse('${startDate.substring(0, 10)}T00:00:00Z')
         : DateTime.now();
     final dates = List.generate(
-      days.clamp(1, 14),
+      days.clamp(1, 31),
       (i) => start.add(Duration(days: i)).toIso8601String().substring(0, 10),
     );
     final u = currentUser;
-    final canEdit = u != null && (u.isManager || u.can('approve_leaves'));
+    final canEdit = u != null && (u.isManager || u.can('approve_leaves') || u.can('manage_schedule'));
 
     final rows = _employees.where((e) => e.role != 'client').map((emp) {
       final cells = <String, Map<String, dynamic>>{};
       for (final dt in dates) {
+        final key = '${emp.id}_$dt';
         final rec = _attendance
             .where((a) => a['employee_id'] == emp.id && a['work_date'] == dt)
             .firstOrNull;
+        final plan = _schedulePlans[key];
+        final pendingReq = _scheduleRequests.where((sr) {
+          if (sr['employee_id'] != emp.id) return false;
+          if (sr['status'] != 'pending_peer' && sr['status'] != 'pending_manager') return false;
+          final sDates = (sr['selected_dates'] as List<dynamic>? ?? []).map((e) => e.toString()).toList();
+          return sDates.contains(dt);
+        }).firstOrNull;
+        final hasPendingLeave = _leaves.any((l) {
+          if (l['employee_id'] != emp.id || l['status'] != 'pending') return false;
+          final sDates = (l['selected_dates'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [];
+          if (sDates.isNotEmpty) return sDates.contains(dt);
+          return dt.compareTo(l['start_date'] as String) >= 0 && dt.compareTo(l['end_date'] as String) <= 0;
+        });
+
         if (rec != null) {
-          cells[dt] = {'status': rec['status'], 'note': canEdit ? (rec['notes'] ?? '') : ''};
+          cells[dt] = {
+            'status': rec['status'],
+            'plan_status': plan?['plan_status'] ?? '',
+            'shift_start': plan?['shift_start'] ?? '',
+            'note': canEdit ? (rec['notes'] ?? plan?['note'] ?? '') : '',
+          };
+        } else if (pendingReq != null) {
+          final t = pendingReq['request_type'];
+          cells[dt] = {
+            'status': t == 'late' ? 'pending_late' : t == 'swap' ? 'pending_swap' : 'pending_leave',
+            'plan_status': plan?['plan_status'] ?? '',
+            'shift_start': plan?['shift_start'] ?? '',
+            'note': canEdit ? (plan?['note'] ?? '') : '',
+          };
+        } else if (hasPendingLeave) {
+          cells[dt] = {
+            'status': 'pending_leave',
+            'plan_status': plan?['plan_status'] ?? '',
+            'shift_start': plan?['shift_start'] ?? '',
+            'note': '',
+          };
+        } else if (plan != null) {
+          cells[dt] = {
+            'status': plan['plan_status'],
+            'plan_status': plan['plan_status'],
+            'shift_start': plan['shift_start'] ?? '',
+            'note': canEdit ? (plan['note'] ?? '') : '',
+          };
         } else {
-          final hasPending = _leaves.any((l) {
-            if (l['employee_id'] != emp.id || l['status'] != 'pending') return false;
-            final sDates = (l['selected_dates'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [];
-            if (sDates.isNotEmpty) return sDates.contains(dt);
-            return dt.compareTo(l['start_date'] as String) >= 0 && dt.compareTo(l['end_date'] as String) <= 0;
-          });
-          cells[dt] = {'status': hasPending ? 'pending_leave' : 'none', 'note': ''};
+          cells[dt] = {'status': 'none', 'plan_status': '', 'shift_start': '', 'note': ''};
         }
       }
       return {
@@ -1845,8 +1884,18 @@ class MasarDemoBackend {
     required int employeeId,
     required String workDate,
     required String status,
+    String shiftStart = '',
     String note = '',
   }) {
+    final key = '${employeeId}_$workDate';
+    if (status == 'work' || status == 'off' || status == 'late_approved') {
+      _schedulePlans[key] = {
+        'plan_status': status,
+        'shift_start': shiftStart,
+        'note': note,
+      };
+      return 'تم تحديث خطة اليوم ($workDate) في الجدول بنجاح';
+    }
     final emp = _employees.where((e) => e.id == employeeId).firstOrNull;
     final idx = _attendance.indexWhere((a) => a['employee_id'] == employeeId && a['work_date'] == workDate);
     final nextRec = <String, dynamic>{
@@ -1869,7 +1918,140 @@ class MasarDemoBackend {
     } else {
       _attendance = [..._attendance, nextRec];
     }
+    if (status == 'leave' || status == 'absent') {
+      _schedulePlans[key] = {'plan_status': status, 'shift_start': shiftStart, 'note': note};
+    }
     return 'تم تحديث حالة اليوم ($workDate) في الجدول بنجاح';
+  }
+
+  String bulkFillSchedule({
+    required int employeeId,
+    required String startDate,
+    required int days,
+    required List<int> offWeekdays,
+    String shiftStart = '09:00',
+  }) {
+    final start = DateTime.parse('${startDate.substring(0, 10)}T00:00:00Z');
+    for (var i = 0; i < days.clamp(1, 31); i++) {
+      final d = start.add(Duration(days: i));
+      final iso = d.toIso8601String().substring(0, 10);
+      final jsDay = d.weekday % 7; // Sun=0..Fri=5,Sat=6
+      final isOff = offWeekdays.contains(jsDay);
+      _schedulePlans['${employeeId}_$iso'] = {
+        'plan_status': isOff ? 'off' : 'work',
+        'shift_start': isOff ? '' : shiftStart,
+        'note': '',
+      };
+    }
+    return 'تم تنسيق $days يوماً بنجاح للموظف';
+  }
+
+  List<Map<String, dynamic>> getScheduleRequests() {
+    final u = currentUser;
+    final isMgr = u != null && (u.isManager || u.can('approve_leaves') || u.can('manage_schedule'));
+    return _scheduleRequests
+        .where((r) => isMgr || r['employee_id'] == u?.id || r['target_employee_id'] == u?.id)
+        .map((r) => Map<String, dynamic>.from(r))
+        .toList();
+  }
+
+  Map<String, dynamic> createScheduleRequest(Map<String, dynamic> p) {
+    final u = currentUser ?? _employees.first;
+    final reqType = (p['request_type'] as String?) ?? 'leave';
+    final dates = ((p['selected_dates'] as List<dynamic>?) ?? [])
+        .map((e) => e.toString().substring(0, 10))
+        .toSet()
+        .toList()
+      ..sort();
+    final targetId = p['target_employee_id'] as int?;
+    final targetEmp = targetId == null ? null : _employees.where((e) => e.id == targetId).firstOrNull;
+    final req = <String, dynamic>{
+      'id': _scheduleRequests.length + 1,
+      'employee_id': u.id,
+      'employee_name': u.fullName,
+      'avatar_color': u.avatarColor,
+      'request_type': reqType,
+      'selected_dates': dates,
+      'target_employee_id': targetId,
+      'target_employee_name': targetEmp?.fullName,
+      'swap_date': (p['swap_date'] as String?) ?? (dates.isNotEmpty ? dates.first : ''),
+      'expected_time': (p['expected_time'] as String?) ?? '',
+      'approved_time': '',
+      'reason': (p['reason'] as String?) ?? '',
+      'status': reqType == 'swap' ? 'pending_peer' : 'pending_manager',
+      'peer_note': '',
+      'review_note': '',
+      'created_at': DateTime.now().toIso8601String(),
+    };
+    _scheduleRequests.insert(0, req);
+    return Map<String, dynamic>.from(req);
+  }
+
+  Map<String, dynamic> reviewSwapAsPeer(int id, {required String decision, String peerNote = ''}) {
+    final idx = _scheduleRequests.indexWhere((r) => r['id'] == id);
+    if (idx < 0) return {};
+    _scheduleRequests[idx] = {
+      ..._scheduleRequests[idx],
+      'status': decision == 'approved' ? 'pending_manager' : 'rejected',
+      'peer_note': peerNote,
+    };
+    return Map<String, dynamic>.from(_scheduleRequests[idx]);
+  }
+
+  Map<String, dynamic> reviewScheduleRequest(
+    int id, {
+    required String status,
+    List<String>? approvedDates,
+    String? approvedTime,
+    String? swapDate,
+    String reviewNote = '',
+  }) {
+    final idx = _scheduleRequests.indexWhere((r) => r['id'] == id);
+    if (idx < 0) return {};
+    final cur = _scheduleRequests[idx];
+    final finalDates = (status == 'approved' && approvedDates != null && approvedDates.isNotEmpty)
+        ? (List<String>.from(approvedDates)..sort())
+        : List<String>.from(cur['selected_dates'] as List<dynamic>? ?? []);
+    final nextTime = approvedTime ?? (cur['expected_time'] as String? ?? '');
+    final nextSwap = swapDate ?? (cur['swap_date'] as String? ?? '');
+    _scheduleRequests[idx] = {
+      ...cur,
+      'status': status,
+      'selected_dates': finalDates,
+      'approved_time': nextTime,
+      'swap_date': nextSwap,
+      'review_note': reviewNote,
+    };
+    if (status == 'approved') {
+      final empId = cur['employee_id'] as int;
+      final t = cur['request_type'] as String;
+      if (t == 'leave') {
+        for (final dt in finalDates) {
+          updateScheduleCell(employeeId: empId, workDate: dt, status: 'leave', note: 'إجازة معتمدة');
+        }
+      } else if (t == 'late') {
+        for (final dt in finalDates) {
+          updateScheduleCell(
+            employeeId: empId,
+            workDate: dt,
+            status: 'late_approved',
+            shiftStart: nextTime,
+            note: 'تأخر معتمد $nextTime',
+          );
+        }
+      } else if (t == 'swap' && cur['target_employee_id'] != null) {
+        final colId = cur['target_employee_id'] as int;
+        final d1 = finalDates.isNotEmpty ? finalDates.first : '';
+        final d2 = nextSwap.isNotEmpty ? nextSwap : d1;
+        if (d1.isNotEmpty) {
+          updateScheduleCell(employeeId: empId, workDate: d1, status: 'work', shiftStart: '09:00', note: 'تبديل معتمد');
+          updateScheduleCell(employeeId: colId, workDate: d1, status: 'off', note: 'تبديل معتمد');
+          updateScheduleCell(employeeId: empId, workDate: d2, status: 'off', note: 'تبديل معتمد');
+          updateScheduleCell(employeeId: colId, workDate: d2, status: 'work', shiftStart: '09:00', note: 'تبديل معتمد');
+        }
+      }
+    }
+    return Map<String, dynamic>.from(_scheduleRequests[idx]);
   }
 
   LeaveRequest createLeave(Map<String, dynamic> p) {

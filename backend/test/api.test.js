@@ -704,3 +704,95 @@ test('v2.10.0: shared attendance/leave schedule grid and multi-day leave day edi
   assert.equal(editedCell.status, 200);
   assert.equal(editedCell.data.updated.status, 'absent');
 });
+
+test('v2.11.0: monthly bulk-fill schedule, late arrival request, and peer-first swap workflow', async () => {
+  const start = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+  const dSwap1 = new Date(Date.now() + 12 * 86_400_000).toISOString().slice(0, 10);
+  const dSwap2 = new Date(Date.now() + 13 * 86_400_000).toISOString().slice(0, 10);
+
+  // Regular employee cannot bulk-fill
+  const deniedBulk = await api('/api/attendance/schedule/bulk-fill', {
+    method: 'POST',
+    token: agentToken,
+    body: { employee_id: 3, start_date: start, days: 30, off_weekdays: [5, 6] },
+  });
+  assert.equal(deniedBulk.status, 403);
+
+  // Supervisor bulk-fills 30 days for agent (id 3)
+  const bulk = await api('/api/attendance/schedule/bulk-fill', {
+    method: 'POST',
+    token: supervisorToken,
+    body: { employee_id: 3, start_date: start, days: 30, off_weekdays: [5, 6], shift_start: '09:00' },
+  });
+  assert.equal(bulk.status, 200);
+  assert.equal(bulk.data.days_filled, 30);
+
+  // Employee submits late arrival request
+  const lateReq = await api('/api/attendance/schedule-requests', {
+    method: 'POST',
+    token: agentToken,
+    body: { request_type: 'late', selected_dates: [dSwap1], expected_time: '10:30', reason: 'ظرف شخصي' },
+  });
+  assert.equal(lateReq.status, 201);
+  assert.equal(lateReq.data.request.status, 'pending_manager');
+
+  // Manager approves late request with adjusted time 10:15
+  const approvedLate = await api(`/api/attendance/schedule-requests/${lateReq.data.request.id}/review`, {
+    method: 'PATCH',
+    token: supervisorToken,
+    body: { status: 'approved', approved_time: '10:15', review_note: 'مسموح حتى 10:15' },
+  });
+  assert.equal(approvedLate.status, 200);
+  assert.equal(approvedLate.data.request.approved_time, '10:15');
+
+  // Agent (id 3) requests swap with accountant (id 4? let's check via login)
+  const accLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'accountant@masar.local', password: 'Masar@2026' },
+  });
+  assert.equal(accLogin.status, 200);
+  const accToken = accLogin.data.token;
+  const accId = accLogin.data.user.id;
+
+  const swapReq = await api('/api/attendance/schedule-requests', {
+    method: 'POST',
+    token: agentToken,
+    body: {
+      request_type: 'swap',
+      selected_dates: [dSwap1],
+      target_employee_id: accId,
+      swap_date: dSwap2,
+      reason: 'تبديل يوم راحة',
+    },
+  });
+  assert.equal(swapReq.status, 201);
+  assert.equal(swapReq.data.request.status, 'pending_peer');
+  const swapId = swapReq.data.request.id;
+
+  // Colleague approves first -> status moves to pending_manager
+  const peerOk = await api(`/api/attendance/schedule-requests/${swapId}/peer`, {
+    method: 'PATCH',
+    token: accToken,
+    body: { decision: 'approved', peer_note: 'موافق على التبديل' },
+  });
+  assert.equal(peerOk.status, 200);
+  assert.equal(peerOk.data.request.status, 'pending_manager');
+
+  // Manager approves swap -> days swapped automatically in schedule grid
+  const mgrOk = await api(`/api/attendance/schedule-requests/${swapId}/review`, {
+    method: 'PATCH',
+    token: supervisorToken,
+    body: { status: 'approved' },
+  });
+  assert.equal(mgrOk.status, 200);
+
+  const grid = await api(`/api/attendance/schedule?start_date=${start}&days=10`, { token: agentToken });
+  assert.equal(grid.status, 200);
+  const empRow = grid.data.rows.find((r) => r.id === 3);
+  const colRow = grid.data.rows.find((r) => r.id === accId);
+  assert.equal(empRow.cells[dSwap1].status, 'work');
+  assert.equal(colRow.cells[dSwap1].status, 'off');
+  assert.equal(empRow.cells[dSwap2].status, 'off');
+  assert.equal(colRow.cells[dSwap2].status, 'work');
+});
+

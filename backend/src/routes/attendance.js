@@ -394,10 +394,14 @@ export function registerAttendanceRoutes(router) {
     sendJson(ctx.res, 200, { record, message: 'تم تسجيل الانصراف بنجاح' });
   });
 
-  // Shared Attendance & Leave Schedule Grid (visible to all company employees)
+  function canManageSchedule(user) {
+    return user.role === 'admin' || user.role === 'supervisor' || hasPermission(user, 'approve_leaves') || hasPermission(user, 'manage_schedule');
+  }
+
+  // Shared Weekly/Monthly Schedule Grid (visible to all company employees; status-only for non-managers)
   router.get('/api/attendance/schedule', requireAuth, (ctx) => {
     const startStr = ctx.query.start_date || todayIsoDate();
-    const daysCount = Math.max(1, Math.min(14, Number(ctx.query.days || 7)));
+    const daysCount = Math.max(1, Math.min(31, Number(ctx.query.days || 7)));
     const startDate = new Date(`${startStr}T00:00:00.000Z`);
     const dates = [];
     for (let i = 0; i < daysCount; i++) {
@@ -405,7 +409,7 @@ export function registerAttendanceRoutes(router) {
       dates.push(d.toISOString().slice(0, 10));
     }
 
-    const isMgr = ctx.user.role === 'admin' || ctx.user.role === 'supervisor' || hasPermission(ctx.user, 'approve_leaves');
+    const isMgr = canManageSchedule(ctx.user);
     const employees = ctx.db
       .prepare(`
         SELECT e.id, e.full_name, e.job_title, e.avatar_color, d.name AS department_name
@@ -418,6 +422,15 @@ export function registerAttendanceRoutes(router) {
 
     const minDate = dates[0];
     const maxDate = dates[dates.length - 1];
+
+    const planRows = ctx.db
+      .prepare('SELECT employee_id, work_date, plan_status, shift_start, note FROM schedule_plans WHERE work_date >= ? AND work_date <= ?')
+      .all(minDate, maxDate);
+    const planMap = new Map();
+    for (const p of planRows) {
+      planMap.set(`${p.employee_id}_${p.work_date}`, p);
+    }
+
     const attRows = ctx.db
       .prepare('SELECT employee_id, work_date, status, notes FROM attendance WHERE work_date >= ? AND work_date <= ?')
       .all(minDate, maxDate);
@@ -429,29 +442,59 @@ export function registerAttendanceRoutes(router) {
     const pendingLeaves = ctx.db
       .prepare("SELECT employee_id, start_date, end_date, selected_dates_json FROM leave_requests WHERE status = 'pending'")
       .all();
-    const pendingSet = new Set();
+    const pendingMap = new Map();
     for (const pl of pendingLeaves) {
       let arr = [];
       try { arr = JSON.parse(pl.selected_dates_json || '[]'); } catch { arr = []; }
       if (Array.isArray(arr) && arr.length > 0) {
-        for (const dt of arr) pendingSet.add(`${pl.employee_id}_${dt}`);
+        for (const dt of arr) pendingMap.set(`${pl.employee_id}_${dt}`, 'pending_leave');
       } else {
         for (const dt of dates) {
-          if (dt >= pl.start_date && dt <= pl.end_date) pendingSet.add(`${pl.employee_id}_${dt}`);
+          if (dt >= pl.start_date && dt <= pl.end_date) pendingMap.set(`${pl.employee_id}_${dt}`, 'pending_leave');
         }
       }
+    }
+
+    const pendingSchedReqs = ctx.db
+      .prepare("SELECT employee_id, request_type, selected_dates_json FROM schedule_requests WHERE status IN ('pending_peer', 'pending_manager')")
+      .all();
+    for (const sr of pendingSchedReqs) {
+      let arr = [];
+      try { arr = JSON.parse(sr.selected_dates_json || '[]'); } catch { arr = []; }
+      const tag = sr.request_type === 'late' ? 'pending_late' : sr.request_type === 'swap' ? 'pending_swap' : 'pending_leave';
+      for (const dt of arr) pendingMap.set(`${sr.employee_id}_${dt}`, tag);
     }
 
     const rows = employees.map((emp) => {
       const cells = {};
       for (const dt of dates) {
-        const rec = attMap.get(`${emp.id}_${dt}`);
+        const key = `${emp.id}_${dt}`;
+        const rec = attMap.get(key);
+        const plan = planMap.get(key);
+        const pend = pendingMap.get(key);
         if (rec) {
-          cells[dt] = { status: rec.status, note: isMgr ? (rec.notes || '') : '' };
-        } else if (pendingSet.has(`${emp.id}_${dt}`)) {
-          cells[dt] = { status: 'pending_leave', note: '' };
+          cells[dt] = {
+            status: rec.status,
+            plan_status: plan?.plan_status || '',
+            shift_start: plan?.shift_start || '',
+            note: isMgr ? (rec.notes || plan?.note || '') : '',
+          };
+        } else if (pend) {
+          cells[dt] = {
+            status: pend,
+            plan_status: plan?.plan_status || '',
+            shift_start: plan?.shift_start || '',
+            note: isMgr ? (plan?.note || '') : '',
+          };
+        } else if (plan) {
+          cells[dt] = {
+            status: plan.plan_status,
+            plan_status: plan.plan_status,
+            shift_start: plan.shift_start || '',
+            note: isMgr ? (plan.note || '') : '',
+          };
         } else {
-          cells[dt] = { status: 'none', note: '' };
+          cells[dt] = { status: 'none', plan_status: '', shift_start: '', note: '' };
         }
       }
       return { ...emp, cells };
@@ -465,35 +508,377 @@ export function registerAttendanceRoutes(router) {
   });
 
   router.put('/api/attendance/schedule/cell', requireAuth, async (ctx) => {
-    const canEdit = ctx.user.role === 'admin' || ctx.user.role === 'supervisor' || hasPermission(ctx.user, 'approve_leaves');
-    if (!canEdit) {
-      throw new HttpError(403, 'فقط المديرون يمكنهم تعديل جدول الحضور والإجازات');
+    if (!canManageSchedule(ctx.user)) {
+      throw new HttpError(403, 'فقط المدير أو من لديه الصلاحية يمكنه تنسيق جدول الحضور والإجازات');
     }
     const body = await readJsonBody(ctx.req);
     requireFields(body, ['employee_id', 'work_date', 'status']);
-    const allowed = ['present', 'late', 'absent', 'leave'];
+    const allowed = ['work', 'off', 'late_approved', 'present', 'late', 'absent', 'leave'];
     if (!allowed.includes(body.status)) {
       throw new HttpError(400, 'حالة اليوم غير صالحة');
     }
     const empId = Number(body.employee_id);
     const workDate = String(body.work_date).slice(0, 10);
+    const shiftStart = String(body.shift_start || '').trim();
     const note = String(body.note || '').trim();
+    const now = nowIso();
+
+    if (['work', 'off', 'late_approved'].includes(body.status)) {
+      ctx.db
+        .prepare(`
+          INSERT INTO schedule_plans (employee_id, work_date, plan_status, shift_start, note, updated_by, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(employee_id, work_date) DO UPDATE SET
+            plan_status = excluded.plan_status,
+            shift_start = excluded.shift_start,
+            note = excluded.note,
+            updated_by = excluded.updated_by,
+            updated_at = excluded.updated_at
+        `)
+        .run(empId, workDate, body.status, shiftStart, note, ctx.user.id, now);
+    } else {
+      ctx.db
+        .prepare(`
+          INSERT INTO attendance (employee_id, work_date, status, work_minutes, within_zone, approval_status, notes)
+          VALUES (?, ?, ?, 0, 1, 'approved', ?)
+          ON CONFLICT(employee_id, work_date) DO UPDATE SET
+            status = excluded.status,
+            approval_status = 'approved',
+            notes = excluded.notes
+        `)
+        .run(empId, workDate, body.status, note);
+
+      if (body.status === 'leave' || body.status === 'absent') {
+        ctx.db
+          .prepare(`
+            INSERT INTO schedule_plans (employee_id, work_date, plan_status, shift_start, note, updated_by, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(employee_id, work_date) DO UPDATE SET
+              plan_status = excluded.plan_status,
+              note = excluded.note,
+              updated_by = excluded.updated_by,
+              updated_at = excluded.updated_at
+          `)
+          .run(empId, workDate, body.status, shiftStart, note, ctx.user.id, now);
+      }
+    }
+
+    sendJson(ctx.res, 200, {
+      updated: { employee_id: empId, work_date: workDate, status: body.status, shift_start: shiftStart, note },
+      message: 'تم تحديث حالة اليوم في الجدول بنجاح',
+    });
+  });
+
+  // Bulk-fill weekly/monthly schedule for an employee (pick weekly off-days, rest = work)
+  router.post('/api/attendance/schedule/bulk-fill', requireAuth, async (ctx) => {
+    if (!canManageSchedule(ctx.user)) {
+      throw new HttpError(403, 'فقط المدير أو من لديه الصلاحية يمكنه تنسيق الجدول');
+    }
+    const body = await readJsonBody(ctx.req);
+    requireFields(body, ['employee_id', 'start_date', 'days']);
+    const empId = Number(body.employee_id);
+    const startDate = new Date(`${String(body.start_date).slice(0, 10)}T00:00:00.000Z`);
+    const daysCount = Math.max(1, Math.min(31, Number(body.days)));
+    const offWeekdays = Array.isArray(body.off_weekdays) ? body.off_weekdays.map(Number) : [5, 6]; // 5=Fri, 6=Sat
+    const shiftStart = String(body.shift_start || '09:00').trim();
+    const now = nowIso();
+
+    const upsertPlan = ctx.db.prepare(`
+      INSERT INTO schedule_plans (employee_id, work_date, plan_status, shift_start, note, updated_by, updated_at)
+      VALUES (?, ?, ?, ?, '', ?, ?)
+      ON CONFLICT(employee_id, work_date) DO UPDATE SET
+        plan_status = excluded.plan_status,
+        shift_start = excluded.shift_start,
+        updated_by = excluded.updated_by,
+        updated_at = excluded.updated_at
+    `);
+
+    for (let i = 0; i < daysCount; i++) {
+      const d = new Date(startDate.getTime() + i * 86_400_000);
+      const iso = d.toISOString().slice(0, 10);
+      const isOff = offWeekdays.includes(d.getUTCDay());
+      upsertPlan.run(empId, iso, isOff ? 'off' : 'work', isOff ? '' : shiftStart, ctx.user.id, now);
+    }
+
+    sendJson(ctx.res, 200, {
+      employee_id: empId,
+      days_filled: daysCount,
+      message: `تم تنسيق ${daysCount} يوماً بنجاح للموظف`,
+    });
+  });
+
+  // Schedule Requests: leave, late arrival/permission, and swap (peer approval first -> manager approval)
+  function formatSchedReq(r) {
+    let dates = [];
+    try { dates = JSON.parse(r.selected_dates_json || '[]'); } catch { dates = []; }
+    return { ...r, selected_dates: Array.isArray(dates) ? dates : [] };
+  }
+
+  router.get('/api/attendance/schedule-requests', requireAuth, (ctx) => {
+    const isMgr = canManageSchedule(ctx.user);
+    const sql = `
+      SELECT sr.*,
+             e.full_name AS employee_name, e.avatar_color,
+             t.full_name AS target_employee_name,
+             rv.full_name AS reviewer_name
+      FROM schedule_requests sr
+      JOIN employees e ON e.id = sr.employee_id
+      LEFT JOIN employees t ON t.id = sr.target_employee_id
+      LEFT JOIN employees rv ON rv.id = sr.reviewed_by
+      ${isMgr ? '' : 'WHERE sr.employee_id = ? OR sr.target_employee_id = ?'}
+      ORDER BY
+        CASE sr.status WHEN 'pending_peer' THEN 1 WHEN 'pending_manager' THEN 2 WHEN 'approved' THEN 3 ELSE 4 END,
+        sr.created_at DESC
+    `;
+    const rows = isMgr
+      ? ctx.db.prepare(sql).all()
+      : ctx.db.prepare(sql).all(ctx.user.id, ctx.user.id);
+    sendJson(ctx.res, 200, { requests: rows.map(formatSchedReq) });
+  });
+
+  router.post('/api/attendance/schedule-requests', requireAuth, async (ctx) => {
+    const body = await readJsonBody(ctx.req);
+    requireFields(body, ['request_type', 'selected_dates']);
+    const reqType = String(body.request_type);
+    if (!['leave', 'late', 'swap'].includes(reqType)) {
+      throw new HttpError(400, 'نوع الطلب غير صالح');
+    }
+    const dates = [...new Set((Array.isArray(body.selected_dates) ? body.selected_dates : []).map((d) => String(d).slice(0, 10)).filter(Boolean))].sort();
+    if (dates.length === 0) {
+      throw new HttpError(400, 'يجب تحديد يوم واحد على الأقل من الجدول');
+    }
+
+    const reason = String(body.reason || '').trim();
+    const expectedTime = String(body.expected_time || '').trim();
+    let targetEmpId = null;
+    let swapDate = '';
+    let initialStatus = 'pending_manager';
+
+    if (reqType === 'swap') {
+      targetEmpId = Number(body.target_employee_id || 0);
+      if (!targetEmpId || targetEmpId === ctx.user.id) {
+        throw new HttpError(400, 'يجب اختيار زميل آخر لتبديل الإجازة');
+      }
+      swapDate = String(body.swap_date || dates[0]).slice(0, 10);
+      initialStatus = 'pending_peer';
+    }
+
+    const info = ctx.db
+      .prepare(`
+        INSERT INTO schedule_requests
+          (employee_id, request_type, selected_dates_json, target_employee_id, swap_date, expected_time, reason, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(ctx.user.id, reqType, JSON.stringify(dates), targetEmpId, swapDate, expectedTime, reason, initialStatus, nowIso());
+
+    const newId = Number(info.lastInsertRowid);
+    if (reqType === 'swap') {
+      createNotification(ctx.db, {
+        employeeId: targetEmpId,
+        title: 'طلب تبديل إجازة من زميل',
+        body: `${ctx.user.full_name} يطلب تبديل يوم ${dates[0]} مع يوم ${swapDate}`,
+        kind: 'leave',
+        referenceId: newId,
+      });
+    } else {
+      const managers = ctx.db
+        .prepare("SELECT id FROM employees WHERE role IN ('admin', 'supervisor') AND id != ?")
+        .all(ctx.user.id);
+      const label = reqType === 'late' ? 'طلب تأخر / إذن' : 'طلب إجازة من الجدول';
+      for (const m of managers) {
+        createNotification(ctx.db, {
+          employeeId: m.id,
+          title: `${label} — ${ctx.user.full_name}`,
+          body: dates.join('، ') + (expectedTime ? ` (${expectedTime})` : ''),
+          kind: 'leave',
+          referenceId: newId,
+        });
+      }
+    }
+
+    const created = ctx.db
+      .prepare(`
+        SELECT sr.*, e.full_name AS employee_name, e.avatar_color, t.full_name AS target_employee_name
+        FROM schedule_requests sr
+        JOIN employees e ON e.id = sr.employee_id
+        LEFT JOIN employees t ON t.id = sr.target_employee_id
+        WHERE sr.id = ?
+      `)
+      .get(newId);
+
+    sendJson(ctx.res, 201, { request: formatSchedReq(created) });
+  });
+
+  // Colleague approves or rejects a swap request first
+  router.patch('/api/attendance/schedule-requests/:id/peer', requireAuth, async (ctx) => {
+    const id = Number(ctx.params.id);
+    const existing = ctx.db.prepare('SELECT * FROM schedule_requests WHERE id = ?').get(id);
+    if (!existing) throw new HttpError(404, 'الطلب غير موجود');
+    if (existing.request_type !== 'swap' || existing.status !== 'pending_peer') {
+      throw new HttpError(409, 'هذا الطلب ليس بانتظار موافقة الزميل');
+    }
+    if (existing.target_employee_id !== ctx.user.id) {
+      throw new HttpError(403, 'فقط الزميل المعني يمكنه الرد على طلب التبديل');
+    }
+
+    const body = await readJsonBody(ctx.req);
+    requireFields(body, ['decision']);
+    if (!['approved', 'rejected'].includes(body.decision)) {
+      throw new HttpError(400, 'قرار غير صالح');
+    }
+    const peerNote = String(body.peer_note || '').trim();
+    const nextStatus = body.decision === 'approved' ? 'pending_manager' : 'rejected';
+
+    ctx.db
+      .prepare('UPDATE schedule_requests SET status = ?, peer_note = ?, peer_reviewed_at = ? WHERE id = ?')
+      .run(nextStatus, peerNote, nowIso(), id);
+
+    if (body.decision === 'approved') {
+      const managers = ctx.db
+        .prepare("SELECT id FROM employees WHERE role IN ('admin', 'supervisor')")
+        .all();
+      for (const m of managers) {
+        createNotification(ctx.db, {
+          employeeId: m.id,
+          title: 'طلب تبديل إجازة جاهز لاعتماد الإدارة',
+          body: `وافق ${ctx.user.full_name} على التبديل بانتظار موافقتك`,
+          kind: 'leave',
+          referenceId: id,
+        });
+      }
+      createNotification(ctx.db, {
+        employeeId: existing.employee_id,
+        title: 'وافق زميلك على طلب التبديل',
+        body: 'تم تحويل الطلب إلى المدير للموافقة النهائية.',
+        kind: 'leave',
+        referenceId: id,
+      });
+    } else {
+      createNotification(ctx.db, {
+        employeeId: existing.employee_id,
+        title: 'تم رفض طلب التبديل من الزميل',
+        body: peerNote || 'اعتذر الزميل عن تبديل اليوم.',
+        kind: 'leave',
+        referenceId: id,
+      });
+    }
+
+    const updated = ctx.db
+      .prepare(`
+        SELECT sr.*, e.full_name AS employee_name, e.avatar_color, t.full_name AS target_employee_name
+        FROM schedule_requests sr
+        JOIN employees e ON e.id = sr.employee_id
+        LEFT JOIN employees t ON t.id = sr.target_employee_id
+        WHERE sr.id = ?
+      `)
+      .get(id);
+    sendJson(ctx.res, 200, { request: formatSchedReq(updated) });
+  });
+
+  // Manager approves, modifies, or rejects a schedule request (leave, late, or peer-approved swap)
+  router.patch('/api/attendance/schedule-requests/:id/review', requireAuth, async (ctx) => {
+    if (!canManageSchedule(ctx.user)) {
+      throw new HttpError(403, 'فقط المدير أو من لديه الصلاحية يمكنه مراجعة طلبات الجدول');
+    }
+    const id = Number(ctx.params.id);
+    const existing = ctx.db.prepare('SELECT * FROM schedule_requests WHERE id = ?').get(id);
+    if (!existing) throw new HttpError(404, 'الطلب غير موجود');
+
+    const body = await readJsonBody(ctx.req);
+    requireFields(body, ['status']);
+    if (!['approved', 'rejected'].includes(body.status)) {
+      throw new HttpError(400, 'قرار غير صالح');
+    }
+
+    let finalDates = [];
+    try { finalDates = JSON.parse(existing.selected_dates_json || '[]'); } catch { finalDates = []; }
+    if (body.status === 'approved' && Array.isArray(body.approved_dates) && body.approved_dates.length > 0) {
+      finalDates = [...new Set(body.approved_dates.map((d) => String(d).slice(0, 10)).filter(Boolean))].sort();
+    }
+    const approvedTime = String(body.approved_time || existing.expected_time || '').trim();
+    const finalSwapDate = String(body.swap_date || existing.swap_date || '').slice(0, 10);
+    const reviewNote = String(body.review_note || '').trim();
+    const now = nowIso();
 
     ctx.db
       .prepare(`
-        INSERT INTO attendance (employee_id, work_date, status, work_minutes, within_zone, approval_status, notes)
-        VALUES (?, ?, ?, 0, 1, 'approved', ?)
-        ON CONFLICT(employee_id, work_date) DO UPDATE SET
-          status = excluded.status,
-          approval_status = 'approved',
-          notes = excluded.notes
+        UPDATE schedule_requests
+        SET status = ?, selected_dates_json = ?, approved_time = ?, swap_date = ?,
+            reviewed_by = ?, review_note = ?, reviewed_at = ?
+        WHERE id = ?
       `)
-      .run(empId, workDate, body.status, note);
+      .run(body.status, JSON.stringify(finalDates), approvedTime, finalSwapDate, ctx.user.id, reviewNote, now, id);
 
-    sendJson(ctx.res, 200, {
-      updated: { employee_id: empId, work_date: workDate, status: body.status, note },
-      message: 'تم تحديث حالة اليوم في الجدول بنجاح',
+    if (body.status === 'approved') {
+      const upsertPlan = ctx.db.prepare(`
+        INSERT INTO schedule_plans (employee_id, work_date, plan_status, shift_start, note, updated_by, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(employee_id, work_date) DO UPDATE SET
+          plan_status = excluded.plan_status,
+          shift_start = excluded.shift_start,
+          note = excluded.note,
+          updated_by = excluded.updated_by,
+          updated_at = excluded.updated_at
+      `);
+
+      if (existing.request_type === 'leave') {
+        const upsertAtt = ctx.db.prepare(`
+          INSERT INTO attendance (employee_id, work_date, status, work_minutes, within_zone, approval_status, notes)
+          VALUES (?, ?, 'leave', 0, 1, 'approved', ?)
+          ON CONFLICT(employee_id, work_date) DO UPDATE SET
+            status = 'leave', approval_status = 'approved', notes = excluded.notes
+        `);
+        for (const dt of finalDates) {
+          upsertPlan.run(existing.employee_id, dt, 'leave', '', 'إجازة معتمدة', ctx.user.id, now);
+          upsertAtt.run(existing.employee_id, dt, 'إجازة معتمدة');
+        }
+      } else if (existing.request_type === 'late') {
+        for (const dt of finalDates) {
+          upsertPlan.run(existing.employee_id, dt, 'late_approved', approvedTime, `تأخر معتمد ${approvedTime}`, ctx.user.id, now);
+        }
+      } else if (existing.request_type === 'swap' && existing.target_employee_id) {
+        const reqDay = finalDates[0];
+        const colDay = finalSwapDate || reqDay;
+        if (reqDay) {
+          // Requester works on reqDay and takes off on colDay; colleague takes off on reqDay and works on colDay
+          upsertPlan.run(existing.employee_id, reqDay, 'work', '09:00', 'تبديل معتمد', ctx.user.id, now);
+          upsertPlan.run(existing.target_employee_id, reqDay, 'off', '', 'تبديل معتمد', ctx.user.id, now);
+          upsertPlan.run(existing.employee_id, colDay, 'off', '', 'تبديل معتمد', ctx.user.id, now);
+          upsertPlan.run(existing.target_employee_id, colDay, 'work', '09:00', 'تبديل معتمد', ctx.user.id, now);
+        }
+      }
+    }
+
+    const typeAr = existing.request_type === 'late' ? 'طلب التأخر' : existing.request_type === 'swap' ? 'طلب تبديل الإجازة' : 'طلب الإجازة';
+    createNotification(ctx.db, {
+      employeeId: existing.employee_id,
+      title: body.status === 'approved' ? `تمت الموافقة على ${typeAr}` : `تم رفض ${typeAr}`,
+      body: reviewNote || finalDates.join('، '),
+      kind: 'leave',
+      referenceId: id,
     });
+    if (existing.request_type === 'swap' && existing.target_employee_id) {
+      createNotification(ctx.db, {
+        employeeId: existing.target_employee_id,
+        title: body.status === 'approved' ? 'تم اعتماد تبديل الإجازة في الجدول' : 'تم رفض طلب تبديل الإجازة من الإدارة',
+        body: reviewNote || `${finalDates[0] || ''} ↔ ${finalSwapDate}`,
+        kind: 'leave',
+        referenceId: id,
+      });
+    }
+
+    const updated = ctx.db
+      .prepare(`
+        SELECT sr.*, e.full_name AS employee_name, e.avatar_color,
+               t.full_name AS target_employee_name, rv.full_name AS reviewer_name
+        FROM schedule_requests sr
+        JOIN employees e ON e.id = sr.employee_id
+        LEFT JOIN employees t ON t.id = sr.target_employee_id
+        LEFT JOIN employees rv ON rv.id = sr.reviewed_by
+        WHERE sr.id = ?
+      `)
+      .get(id);
+    sendJson(ctx.res, 200, { request: formatSchedReq(updated) });
   });
 
   router.get('/api/leaves', requireAuth, (ctx) => {

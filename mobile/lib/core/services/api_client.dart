@@ -583,6 +583,7 @@ class MasarApiClient {
     required int employeeId,
     required String workDate,
     required String status,
+    String shiftStart = '',
     String note = '',
   }) async {
     if (_demo != null) {
@@ -590,6 +591,7 @@ class MasarApiClient {
         employeeId: employeeId,
         workDate: workDate,
         status: status,
+        shiftStart: shiftStart,
         note: note,
       );
     }
@@ -597,9 +599,89 @@ class MasarApiClient {
       'employee_id': employeeId,
       'work_date': workDate,
       'status': status,
+      'shift_start': shiftStart,
       'note': note,
     });
     return (data['message'] as String?) ?? 'تم تحديث الجدول';
+  }
+
+  Future<String> bulkFillSchedule({
+    required int employeeId,
+    required String startDate,
+    required int days,
+    required List<int> offWeekdays,
+    String shiftStart = '09:00',
+  }) async {
+    if (_demo != null) {
+      return _demo!.bulkFillSchedule(
+        employeeId: employeeId,
+        startDate: startDate,
+        days: days,
+        offWeekdays: offWeekdays,
+        shiftStart: shiftStart,
+      );
+    }
+    final data = await _request('POST', '/api/attendance/schedule/bulk-fill', body: {
+      'employee_id': employeeId,
+      'start_date': startDate,
+      'days': days,
+      'off_weekdays': offWeekdays,
+      'shift_start': shiftStart,
+    });
+    return (data['message'] as String?) ?? 'تم تنسيق الجدول بنجاح';
+  }
+
+  Future<List<Map<String, dynamic>>> getScheduleRequests() async {
+    if (_demo != null) return _demo!.getScheduleRequests();
+    final data = await _request('GET', '/api/attendance/schedule-requests');
+    return (data['requests'] as List<dynamic>? ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> createScheduleRequest(Map<String, dynamic> payload) async {
+    if (_demo != null) return _demo!.createScheduleRequest(payload);
+    final data = await _request('POST', '/api/attendance/schedule-requests', body: payload);
+    return Map<String, dynamic>.from(data['request'] as Map);
+  }
+
+  Future<Map<String, dynamic>> reviewSwapAsPeer(
+    int id, {
+    required String decision,
+    String peerNote = '',
+  }) async {
+    if (_demo != null) return _demo!.reviewSwapAsPeer(id, decision: decision, peerNote: peerNote);
+    final data = await _request('PATCH', '/api/attendance/schedule-requests/$id/peer', body: {
+      'decision': decision,
+      'peer_note': peerNote,
+    });
+    return Map<String, dynamic>.from(data['request'] as Map);
+  }
+
+  Future<Map<String, dynamic>> reviewScheduleRequest(
+    int id, {
+    required String status,
+    List<String>? approvedDates,
+    String? approvedTime,
+    String? swapDate,
+    String reviewNote = '',
+  }) async {
+    if (_demo != null) {
+      return _demo!.reviewScheduleRequest(
+        id,
+        status: status,
+        approvedDates: approvedDates,
+        approvedTime: approvedTime,
+        swapDate: swapDate,
+        reviewNote: reviewNote,
+      );
+    }
+    final body = <String, dynamic>{'status': status, 'review_note': reviewNote};
+    if (approvedDates != null) body['approved_dates'] = approvedDates;
+    if (approvedTime != null) body['approved_time'] = approvedTime;
+    if (swapDate != null) body['swap_date'] = swapDate;
+    final data = await _request('PATCH', '/api/attendance/schedule-requests/$id/review', body: body);
+    return Map<String, dynamic>.from(data['request'] as Map);
   }
 
   Future<LeaveRequest> reviewLeave(int id, String status, {String note = '', List<String>? approvedDates}) async {

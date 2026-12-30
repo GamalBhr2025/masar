@@ -282,6 +282,37 @@ export function migrate(db) {
       reviewed_at TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS schedule_plans (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+      work_date TEXT NOT NULL,
+      plan_status TEXT NOT NULL DEFAULT 'work' CHECK (plan_status IN ('work', 'off', 'leave', 'late_approved', 'absent')),
+      shift_start TEXT DEFAULT '',
+      note TEXT DEFAULT '',
+      updated_by INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(employee_id, work_date)
+    );
+
+    CREATE TABLE IF NOT EXISTS schedule_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+      request_type TEXT NOT NULL CHECK (request_type IN ('leave', 'late', 'swap')),
+      selected_dates_json TEXT NOT NULL DEFAULT '[]',
+      target_employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      swap_date TEXT DEFAULT '',
+      expected_time TEXT DEFAULT '',
+      approved_time TEXT DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending_manager' CHECK (status IN ('pending_peer', 'pending_manager', 'approved', 'rejected')),
+      peer_reviewed_at TEXT,
+      peer_note TEXT DEFAULT '',
+      reviewed_by INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      review_note TEXT DEFAULT '',
+      reviewed_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS internal_requests (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       request_number TEXT NOT NULL UNIQUE,
@@ -364,6 +395,8 @@ export function migrate(db) {
     CREATE INDEX IF NOT EXISTS idx_reg_req_status ON registration_requests(status);
     CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance(work_date);
     CREATE INDEX IF NOT EXISTS idx_leave_status ON leave_requests(status);
+    CREATE INDEX IF NOT EXISTS idx_schedule_plans_date ON schedule_plans(work_date);
+    CREATE INDEX IF NOT EXISTS idx_schedule_req_status ON schedule_requests(status);
     CREATE INDEX IF NOT EXISTS idx_internal_req_status ON internal_requests(status);
     CREATE INDEX IF NOT EXISTS idx_notifications_emp ON notifications(employee_id, is_read);
   `);
