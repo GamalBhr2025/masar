@@ -1748,28 +1748,61 @@ class MasarDemoBackend {
     return InternalRequest.fromJson(raw);
   }
 
-  InternalRequest updateInternalRequestStatus(int id, String status, {String resolutionNote = ''}) {
+  InternalRequest updateInternalRequestStatus(
+    int id,
+    String status, {
+    String resolutionNote = '',
+    String rejectionReason = '',
+    int? assignedTo,
+  }) {
     final idx = _internalRequests.indexWhere((r) => r['id'] == id);
     final copy = Map<String, dynamic>.from(_internalRequests[idx]);
+    final hist = List<Map<String, dynamic>>.from(copy['transfer_history'] as List<dynamic>? ?? []);
+    final now = DateTime.now().toIso8601String();
+    final actor = currentUser?.fullName ?? 'مدير';
+    final reason = rejectionReason.trim().isNotEmpty ? rejectionReason.trim() : resolutionNote.trim();
+
     copy['status'] = status;
-    if (resolutionNote.trim().isNotEmpty) copy['resolution_note'] = resolutionNote.trim();
+    if (reason.isNotEmpty) copy['resolution_note'] = reason;
+
+    if (assignedTo != null) {
+      final emp = _employees.where((e) => e.id == assignedTo).firstOrNull;
+      copy['assigned_to'] = assignedTo;
+      copy['assigned_to_name'] = emp?.fullName ?? '';
+    }
+
+    if (status == 'in_progress') {
+      copy['approved_by'] = currentUser?.id;
+      copy['approved_by_name'] = actor;
+      copy['approved_at'] = now;
+      hist.add({'from': _internalRequests[idx]['status'] ?? 'pending', 'to': 'in_progress', 'by': actor, 'reason': reason.isNotEmpty ? reason : 'تمت الموافقة وبدء التنفيذ', 'at': now});
+    } else if (status == 'fulfilled') {
+      copy['completed_at'] = now;
+      copy['approved_by'] ??= currentUser?.id;
+      copy['approved_by_name'] ??= actor;
+      hist.add({'from': _internalRequests[idx]['status'] ?? 'pending', 'to': 'fulfilled', 'by': actor, 'reason': reason.isNotEmpty ? reason : 'تم تنفيذ الطلب', 'at': now});
+    } else if (status == 'rejected') {
+      copy['rejection_reason'] = reason;
+      hist.add({'from': _internalRequests[idx]['status'] ?? 'pending', 'to': 'rejected', 'by': actor, 'reason': reason, 'at': now});
+    }
+    copy['transfer_history'] = hist;
     _internalRequests[idx] = copy;
 
-    if (status == 'fulfilled' || status == 'rejected') {
-      final approved = status == 'fulfilled';
+    if (status == 'in_progress' || status == 'fulfilled' || status == 'rejected') {
+      final title = status == 'in_progress'
+          ? 'تمت الموافقة على طلبك (${copy['request_number']}) وجاري التنفيذ'
+          : status == 'fulfilled'
+              ? 'تم تنفيذ طلبك (${copy['request_number']})'
+              : 'تم رفض طلبك (${copy['request_number']})';
       _notifications = [
         {
           'id': _nextNotifId++,
-          'title': approved
-              ? 'تمت الموافقة على طلبك (${copy['request_number']})'
-              : 'تم رفض طلبك (${copy['request_number']})',
-          'body': resolutionNote.trim().isNotEmpty
-              ? resolutionNote.trim()
-              : (approved ? '${copy['title']}' : 'تم رفض الطلب من قِبل الإدارة.'),
+          'title': title,
+          'body': reason.isNotEmpty ? reason : '${copy['title']}',
           'kind': 'request',
           'reference_id': id,
           'is_read': false,
-          'created_at': DateTime.now().toIso8601String(),
+          'created_at': now,
         },
         ..._notifications,
       ];

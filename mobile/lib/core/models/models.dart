@@ -857,7 +857,16 @@ class InternalRequest {
   final String fromDepartmentName;
   final int? toDepartmentId;
   final String toDepartmentName;
+  final int? createdBy;
   final String creatorName;
+  final int? assignedTo;
+  final String assignedToName;
+  final int? approvedBy;
+  final String approvedByName;
+  final String approvedAt;
+  final String completedAt;
+  final String rejectionReason;
+  final int? parentRequestId;
   final List<TransferEntry> transferHistory;
   final String resolutionNote;
   final String createdAt;
@@ -874,7 +883,16 @@ class InternalRequest {
     required this.fromDepartmentName,
     this.toDepartmentId,
     required this.toDepartmentName,
+    this.createdBy,
     required this.creatorName,
+    this.assignedTo,
+    this.assignedToName = '',
+    this.approvedBy,
+    this.approvedByName = '',
+    this.approvedAt = '',
+    this.completedAt = '',
+    this.rejectionReason = '',
+    this.parentRequestId,
     this.transferHistory = const [],
     this.resolutionNote = '',
     required this.createdAt,
@@ -892,7 +910,16 @@ class InternalRequest {
         fromDepartmentName: (j['from_department_name'] ?? '') as String,
         toDepartmentId: j['to_department_id'] as int?,
         toDepartmentName: (j['to_department_name'] ?? '') as String,
+        createdBy: j['created_by'] as int?,
         creatorName: (j['creator_name'] ?? '') as String,
+        assignedTo: j['assigned_to'] as int?,
+        assignedToName: (j['assigned_to_name'] ?? '') as String,
+        approvedBy: j['approved_by'] as int?,
+        approvedByName: (j['approved_by_name'] ?? '') as String,
+        approvedAt: (j['approved_at'] ?? '') as String,
+        completedAt: (j['completed_at'] ?? '') as String,
+        rejectionReason: (j['rejection_reason'] ?? '') as String,
+        parentRequestId: j['parent_request_id'] as int?,
         transferHistory: (j['transfer_history'] as List<dynamic>? ?? [])
             .map((e) => TransferEntry.fromJson(e as Map<String, dynamic>))
             .toList(),

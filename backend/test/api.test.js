@@ -630,11 +630,19 @@ test('v2.9.0: internal requests visibility scoping and approve/reject notificati
   const afterTransferCount = afterTransferNotifs.data.notifications.filter((n) => n.reference_id === reqId && n.kind === 'request').length;
   assert.equal(afterTransferCount, beforeCount);
 
-  // Supervisor rejects request (with optional reason empty) -> agent IS notified
-  const rejected = await api(`/api/internal-requests/${reqId}`, {
+  // Empty rejection reason is now rejected with 400
+  const rejectedEmpty = await api(`/api/internal-requests/${reqId}`, {
     method: 'PATCH',
     token: supervisorToken,
     body: { status: 'rejected', resolution_note: '' },
+  });
+  assert.equal(rejectedEmpty.status, 400);
+
+  // Supervisor rejects request WITH reason -> agent IS notified
+  const rejected = await api(`/api/internal-requests/${reqId}`, {
+    method: 'PATCH',
+    token: supervisorToken,
+    body: { status: 'rejected', resolution_note: 'نقص القطعة المطلوبة' },
   });
   assert.equal(rejected.status, 200);
   assert.equal(rejected.data.request.status, 'rejected');
