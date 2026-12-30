@@ -895,6 +895,8 @@ class NearbyAlert {
   final String ticketTitle;
   final int technicianId;
   final String technicianName;
+  final String availabilityStatus;
+  final String availabilityLabel;
   final double distanceKm;
   final String priority;
 
@@ -904,6 +906,8 @@ class NearbyAlert {
     required this.ticketTitle,
     required this.technicianId,
     required this.technicianName,
+    this.availabilityStatus = 'available',
+    this.availabilityLabel = 'متاح',
     required this.distanceKm,
     required this.priority,
   });
@@ -914,9 +918,98 @@ class NearbyAlert {
         ticketTitle: (j['ticket_title'] ?? '') as String,
         technicianId: j['technician_id'] as int,
         technicianName: (j['technician_name'] ?? '') as String,
+        availabilityStatus: (j['availability_status'] ?? 'available') as String,
+        availabilityLabel: (j['availability_label'] ?? 'متاح') as String,
         distanceKm: (j['distance_km'] as num).toDouble(),
         priority: (j['priority'] ?? 'medium') as String,
       );
+}
+
+class ClientBranch {
+  final int id;
+  final String name;
+  final String address;
+  final double? lat;
+  final double? lng;
+
+  const ClientBranch({
+    required this.id,
+    required this.name,
+    this.address = '',
+    this.lat,
+    this.lng,
+  });
+
+  factory ClientBranch.fromJson(Map<String, dynamic> j) => ClientBranch(
+        id: (j['id'] ?? 0) as int,
+        name: (j['name'] ?? '') as String,
+        address: (j['address'] ?? '') as String,
+        lat: (j['lat'] as num?)?.toDouble(),
+        lng: (j['lng'] as num?)?.toDouble(),
+      );
+}
+
+class ClientContact {
+  final int id;
+  final String fullName;
+  final String phone;
+  final String roleLabel;
+  final String? branchName;
+
+  const ClientContact({
+    required this.id,
+    required this.fullName,
+    this.phone = '',
+    this.roleLabel = 'مسؤول فرع',
+    this.branchName,
+  });
+
+  factory ClientContact.fromJson(Map<String, dynamic> j) => ClientContact(
+        id: (j['id'] ?? 0) as int,
+        fullName: (j['full_name'] ?? '') as String,
+        phone: (j['phone'] ?? '') as String,
+        roleLabel: (j['role_label'] ?? 'مسؤول فرع') as String,
+        branchName: j['branch_name'] as String?,
+      );
+}
+
+class MediaStats {
+  final int retentionDays;
+  final int warnDays;
+  final int maxFileBytes;
+  final int totalFiles;
+  final int totalBytes;
+  final int expiringSoonCount;
+  final int expiringSoonBytes;
+  final int expiredCount;
+  final int cleanedCount;
+
+  const MediaStats({
+    this.retentionDays = 60,
+    this.warnDays = 7,
+    this.maxFileBytes = 512000,
+    this.totalFiles = 0,
+    this.totalBytes = 0,
+    this.expiringSoonCount = 0,
+    this.expiringSoonBytes = 0,
+    this.expiredCount = 0,
+    this.cleanedCount = 0,
+  });
+
+  factory MediaStats.fromJson(Map<String, dynamic> j) {
+    final s = (j['settings'] as Map<String, dynamic>?) ?? {};
+    return MediaStats(
+      retentionDays: (s['retention_days'] ?? 60) as int,
+      warnDays: (s['warn_days'] ?? 7) as int,
+      maxFileBytes: (s['max_file_bytes'] ?? 512000) as int,
+      totalFiles: (j['totalFiles'] ?? 0) as int,
+      totalBytes: (j['totalBytes'] ?? 0) as int,
+      expiringSoonCount: (j['expiringSoonCount'] ?? 0) as int,
+      expiringSoonBytes: (j['expiringSoonBytes'] ?? 0) as int,
+      expiredCount: (j['expiredCount'] ?? 0) as int,
+      cleanedCount: (j['cleanedCount'] ?? 0) as int,
+    );
+  }
 }
 
 class TechnicianEvaluation {

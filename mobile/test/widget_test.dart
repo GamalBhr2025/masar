@@ -24,11 +24,17 @@ void main() {
 
     await tester.tap(find.text('الخريطة'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('خريطة تحركات الفنيين (OpenStreetMap)'),
+      250,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('خريطة تحركات الفنيين (OpenStreetMap)'), findsOneWidget);
 
     await tester.tap(find.text('المزيد'));
     await tester.pumpAndSettle();
     expect(find.text('طلبات تسجيل الحسابات الجديدة'), findsOneWidget);
+    expect(find.text('إدارة الصور والنسخ الاحتياطي'), findsOneWidget);
     expect(find.text('إعدادات واجهة البرنامج'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('إدارة صلاحيات الموظفين'),
@@ -109,5 +115,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('إعدادات واجهة البرنامج'), findsNothing);
     expect(find.text('إدارة صلاحيات الموظفين'), findsNothing);
+  });
+
+  testWidgets('Client user sees dedicated Client Portal with branches and compressed photo maintenance form', (WidgetTester tester) async {
+    await tester.pumpWidget(const MasarApp(enforceLocation: false));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('عميل'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('عميل'));
+    await tester.pump();
+
+    await tester.ensureVisible(find.text('تجربة سريعة بدون خادم (بيانات تجريبية)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('تجربة سريعة بدون خادم (بيانات تجريبية)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('مسار العملاء — شركة النيل المالية'), findsOneWidget);
+    expect(find.text('طلباتي'), findsOneWidget);
+    expect(find.text('طلب صيانة'), findsOneWidget);
+    expect(find.text('الفروع'), findsOneWidget);
+
+    await tester.tap(find.text('طلب صيانة'));
+    await tester.pumpAndSettle();
+    expect(find.text('تصوير العطل (ضغط تلقائي واضح)'), findsOneWidget);
+
+    await tester.tap(find.text('الفروع'));
+    await tester.pumpAndSettle();
+    expect(find.text('فرع وسط البلد'), findsOneWidget);
   });
 }

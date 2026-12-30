@@ -246,27 +246,64 @@ class _TrackingMapScreenState extends State<TrackingMapScreen> {
         padding: const EdgeInsets.all(14),
         children: [
           if (_alerts.isNotEmpty) ...[
+            if (widget.currentUser.isManager)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      final msg = await widget.api.scanNearby(radiusKm: 3);
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                    },
+                    icon: const Icon(Icons.notifications_active_outlined, size: 18),
+                    label: const Text('إرسال تنبيهات القرب للمديرين (شامل الإجازات)'),
+                  ),
+                ),
+              ),
             ..._alerts.map(
               (a) => Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: AppColors.warningSoft,
+                    color: a.availabilityStatus == 'on_leave' ? AppColors.purpleSoft : AppColors.warningSoft,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: AppColors.warning.withValues(alpha: 0.4)),
+                    border: Border.all(
+                      color: (a.availabilityStatus == 'on_leave' ? AppColors.purple : AppColors.warning)
+                          .withValues(alpha: 0.4),
+                    ),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.near_me_rounded, color: AppColors.warning),
+                      Icon(
+                        Icons.near_me_rounded,
+                        color: a.availabilityStatus == 'on_leave' ? AppColors.purple : AppColors.warning,
+                      ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              'مهمة قريبة من ${a.technicianName} (${a.distanceKm} كم)',
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                            Wrap(
+                              spacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  'قريب من ${a.technicianName} (${a.distanceKm} كم)',
+                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                                ),
+                                StatusBadge(
+                                  label: a.availabilityLabel,
+                                  color: a.availabilityStatus == 'on_leave'
+                                      ? AppColors.purple
+                                      : (a.availabilityStatus == 'busy' ? AppColors.warning : AppColors.success),
+                                  backgroundColor: a.availabilityStatus == 'on_leave'
+                                      ? AppColors.purpleSoft
+                                      : (a.availabilityStatus == 'busy' ? AppColors.warningSoft : AppColors.successSoft),
+                                ),
+                              ],
                             ),
                             Text(
                               '${a.ticketNumber} — ${a.ticketTitle}',

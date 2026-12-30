@@ -4,6 +4,7 @@ import '../../core/services/api_client.dart';
 import '../../core/widgets/common_widgets.dart';
 import '../more/more_screen.dart';
 import '../attendance/attendance_screen.dart';
+import '../client/client_home_screen.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../map/tracking_map_screen.dart';
 import '../notifications/notifications_screen.dart';
@@ -41,6 +42,13 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final user = widget.currentUser;
+    if (user.role == 'client') {
+      return ClientHomeScreen(
+        api: widget.api,
+        currentUser: user,
+        onLogout: widget.onLogout,
+      );
+    }
     final ui = widget.uiSettings;
     final hasManagementView = user.isManager || user.can('manage_tasks') || user.can('view_map');
 

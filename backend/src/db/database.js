@@ -69,7 +69,7 @@ export function migrate(db) {
       email TEXT NOT NULL UNIQUE,
       phone TEXT DEFAULT '',
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('admin', 'supervisor', 'agent')),
+      role TEXT NOT NULL CHECK (role IN ('admin', 'supervisor', 'agent', 'client')),
       job_title TEXT NOT NULL DEFAULT '',
       department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
       shift_id INTEGER REFERENCES shifts(id) ON DELETE SET NULL,
@@ -80,6 +80,34 @@ export function migrate(db) {
       location_updated_at TEXT,
       permissions_json TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS clients (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id INTEGER NOT NULL UNIQUE REFERENCES employees(id) ON DELETE CASCADE,
+      company_name TEXT NOT NULL,
+      branch_count INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS client_branches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      address TEXT DEFAULT '',
+      lat REAL,
+      lng REAL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS client_contacts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+      branch_id INTEGER REFERENCES client_branches(id) ON DELETE SET NULL,
+      full_name TEXT NOT NULL,
+      phone TEXT DEFAULT '',
+      role_label TEXT DEFAULT 'مسؤول فرع',
+      created_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS tickets (
@@ -96,6 +124,8 @@ export function migrate(db) {
       client_address TEXT DEFAULT '',
       client_lat REAL,
       client_lng REAL,
+      client_branch_name TEXT DEFAULT '',
+      client_contact_name TEXT DEFAULT '',
       department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
       supervisor_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
       assignee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
@@ -115,6 +145,30 @@ export function migrate(db) {
       resolved_at TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS task_media (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+      client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+      branch_name TEXT DEFAULT '',
+      uploader_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      file_name TEXT NOT NULL,
+      mime_type TEXT NOT NULL DEFAULT 'image/jpeg',
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      base64_data TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      archived_at TEXT,
+      deleted_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS nearby_alert_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+      employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+      distance_km REAL NOT NULL,
+      notified_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS ticket_notes (
@@ -159,6 +213,11 @@ export function migrate(db) {
       password_hash TEXT NOT NULL,
       job_title TEXT DEFAULT '',
       requested_department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+      account_type TEXT NOT NULL DEFAULT 'employee',
+      company_name TEXT DEFAULT '',
+      branch_count INTEGER NOT NULL DEFAULT 0,
+      branches_json TEXT DEFAULT '[]',
+      contacts_json TEXT DEFAULT '[]',
       note TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
       reviewed_by INTEGER REFERENCES employees(id) ON DELETE SET NULL,
@@ -263,6 +322,8 @@ export function migrate(db) {
   ensureColumn(db, 'tickets', 'client_address', "TEXT DEFAULT ''");
   ensureColumn(db, 'tickets', 'client_lat', 'REAL');
   ensureColumn(db, 'tickets', 'client_lng', 'REAL');
+  ensureColumn(db, 'tickets', 'client_branch_name', "TEXT DEFAULT ''");
+  ensureColumn(db, 'tickets', 'client_contact_name', "TEXT DEFAULT ''");
   ensureColumn(db, 'tickets', 'supervisor_id', 'INTEGER');
   ensureColumn(db, 'tickets', 'assistant_ids_json', "TEXT DEFAULT '[]'");
   ensureColumn(db, 'tickets', 'rejection_reason', "TEXT DEFAULT ''");
@@ -274,6 +335,11 @@ export function migrate(db) {
   ensureColumn(db, 'tickets', 'completed_at', 'TEXT');
   ensureColumn(db, 'tickets', 'departed_at', 'TEXT');
   ensureColumn(db, 'task_reports', 'report_stage', "TEXT NOT NULL DEFAULT 'final'");
+  ensureColumn(db, 'registration_requests', 'account_type', "TEXT NOT NULL DEFAULT 'employee'");
+  ensureColumn(db, 'registration_requests', 'company_name', "TEXT DEFAULT ''");
+  ensureColumn(db, 'registration_requests', 'branch_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'registration_requests', 'branches_json', "TEXT DEFAULT '[]'");
+  ensureColumn(db, 'registration_requests', 'contacts_json', "TEXT DEFAULT '[]'");
   ensureColumn(db, 'attendance', 'check_in_lat', 'REAL');
   ensureColumn(db, 'attendance', 'check_in_lng', 'REAL');
   ensureColumn(db, 'attendance', 'distance_meters', 'INTEGER');
@@ -292,6 +358,8 @@ export function migrate(db) {
     CREATE INDEX IF NOT EXISTS idx_tickets_field_status ON tickets(field_status);
     CREATE INDEX IF NOT EXISTS idx_tickets_assignee ON tickets(assignee_id);
     CREATE INDEX IF NOT EXISTS idx_task_loc_ticket ON task_location_logs(ticket_id);
+    CREATE INDEX IF NOT EXISTS idx_task_media_ticket ON task_media(ticket_id);
+    CREATE INDEX IF NOT EXISTS idx_nearby_log ON nearby_alert_logs(ticket_id, employee_id);
     CREATE INDEX IF NOT EXISTS idx_reg_req_status ON registration_requests(status);
     CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance(work_date);
     CREATE INDEX IF NOT EXISTS idx_leave_status ON leave_requests(status);

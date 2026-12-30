@@ -1,3 +1,4 @@
+import { createNotification } from '../db/database.js';
 import { requireAuth, requirePermission, requireRoles } from '../middleware/auth.js';
 import { haversineKm } from '../utils/geo.js';
 import { readJsonBody, sendJson } from '../utils/http.js';
@@ -44,30 +45,28 @@ export function registerFieldRoutes(router) {
       `)
       .all();
 
-    // Smart reminder: detect unassigned tasks near active technicians
+    // Smart reminder: detect unassigned tasks near ANY employee (even idle or on_leave)
     const nearbyAlerts = [];
     for (const task of tasks) {
       if (task.assignee_id || task.status === 'resolved' || task.status === 'closed') continue;
-      let bestTech = null;
-      let bestKm = Infinity;
       for (const tech of technicians) {
-        if (tech.role === 'admin' || tech.status !== 'active') continue;
+        if (tech.role === 'client') continue;
         const dist = haversineKm(tech.current_lat, tech.current_lng, task.client_lat, task.client_lng);
-        if (dist <= maxKm && dist < bestKm) {
-          bestKm = dist;
-          bestTech = tech;
+        if (dist <= maxKm) {
+          const isOnLeave = tech.status === 'on_leave';
+          const isBusy = Number(tech.active_tasks || 0) > 0;
+          nearbyAlerts.push({
+            ticket_id: task.id,
+            ticket_number: task.ticket_number,
+            ticket_title: task.title,
+            technician_id: tech.id,
+            technician_name: tech.full_name,
+            availability_status: isOnLeave ? 'on_leave' : (isBusy ? 'busy' : 'available'),
+            availability_label: isOnLeave ? 'في إجازة' : (isBusy ? 'في مهمة' : 'متاح'),
+            distance_km: dist,
+            priority: task.priority,
+          });
         }
-      }
-      if (bestTech) {
-        nearbyAlerts.push({
-          ticket_id: task.id,
-          ticket_number: task.ticket_number,
-          ticket_title: task.title,
-          technician_id: bestTech.id,
-          technician_name: bestTech.full_name,
-          distance_km: bestKm,
-          priority: task.priority,
-        });
       }
     }
 
@@ -78,6 +77,77 @@ export function registerFieldRoutes(router) {
       technicians,
       tasks,
       nearbyAlerts,
+    });
+  });
+
+  // Notify managers about ANY user near an unassigned task (including idle or on_leave), deduped for 2h
+  router.post('/api/map/scan-nearby', requireAuth, async (ctx) => {
+    const body = await readJsonBody(ctx.req);
+    const maxKm = Number(body.radius_km || 3);
+    const now = new Date();
+    const twoHoursAgo = new Date(now.getTime() - 2 * 60 * 60_000).toISOString();
+
+    const employees = ctx.db
+      .prepare(`
+        SELECT e.id, e.full_name, e.role, e.status, e.current_lat, e.current_lng,
+               (SELECT COUNT(*) FROM tickets t WHERE t.assignee_id = e.id AND t.status NOT IN ('resolved', 'closed')) AS active_tasks
+        FROM employees e
+        WHERE e.role != 'client' AND e.status != 'inactive'
+          AND e.current_lat IS NOT NULL AND e.current_lng IS NOT NULL
+      `)
+      .all();
+
+    const openTasks = ctx.db
+      .prepare(`
+        SELECT id, ticket_number, title, priority, client_lat, client_lng
+        FROM tickets
+        WHERE assignee_id IS NULL AND status NOT IN ('resolved', 'closed')
+          AND client_lat IS NOT NULL AND client_lng IS NOT NULL
+      `)
+      .all();
+
+    const managers = ctx.db
+      .prepare("SELECT id FROM employees WHERE role IN ('admin', 'supervisor') AND status != 'inactive'")
+      .all();
+
+    let notifiedCount = 0;
+    for (const task of openTasks) {
+      for (const emp of employees) {
+        const dist = haversineKm(emp.current_lat, emp.current_lng, task.client_lat, task.client_lng);
+        if (dist > maxKm) continue;
+        const recent = ctx.db
+          .prepare('SELECT id FROM nearby_alert_logs WHERE ticket_id = ? AND employee_id = ? AND notified_at >= ? LIMIT 1')
+          .get(task.id, emp.id, twoHoursAgo);
+        if (recent) continue;
+
+        ctx.db
+          .prepare('INSERT INTO nearby_alert_logs (ticket_id, employee_id, distance_km, notified_at) VALUES (?, ?, ?, ?)')
+          .run(task.id, emp.id, dist, now.toISOString());
+
+        const label = emp.status === 'on_leave'
+          ? 'في إجازة'
+          : (Number(emp.active_tasks || 0) > 0 ? 'في مهمة' : 'متاح');
+
+        for (const mgr of managers) {
+          createNotification(ctx.db, {
+            employeeId: mgr.id,
+            title: `تنبيه قرب: ${emp.full_name} (${label})`,
+            body: `على بُعد ${dist} كم من المهمة ${task.ticket_number}: ${task.title}`,
+            kind: 'nearby',
+            referenceId: task.id,
+          });
+        }
+        notifiedCount += 1;
+      }
+    }
+
+    sendJson(ctx.res, 200, {
+      scanned: employees.length,
+      tasksChecked: openTasks.length,
+      notifiedCount,
+      message: notifiedCount > 0
+        ? `تم إرسال ${notifiedCount} تنبيه قرب للمديرين بنجاح`
+        : 'لا توجد حالات قرب جديدة تحتاج إرسال تنبيه',
     });
   });
 

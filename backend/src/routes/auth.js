@@ -35,19 +35,31 @@ export function registerAuthRoutes(router) {
     }
 
     const now = nowIso();
+    const accountType = body.account_type === 'client' ? 'client' : 'employee';
+    const companyName = String(body.company_name || '').trim();
+    const branches = Array.isArray(body.branches) ? body.branches : [];
+    const contacts = Array.isArray(body.contacts) ? body.contacts : [];
+    const branchCount = Math.max(branches.length, Number(body.branch_count || 0));
+
     const info = ctx.db
       .prepare(`
         INSERT INTO registration_requests
-          (full_name, email, phone, password_hash, job_title, requested_department_id, note, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+          (full_name, email, phone, password_hash, job_title, requested_department_id,
+           account_type, company_name, branch_count, branches_json, contacts_json, note, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
       `)
       .run(
         fullName,
         email,
         String(body.phone || '').trim(),
         hashPassword(password),
-        String(body.job_title || '').trim(),
+        String(body.job_title || (accountType === 'client' ? 'ممثل عميل' : '')).trim(),
         body.requested_department_id ? Number(body.requested_department_id) : null,
+        accountType,
+        companyName,
+        branchCount,
+        JSON.stringify(branches),
+        JSON.stringify(contacts),
         String(body.note || '').trim(),
         now
       );
@@ -57,8 +69,12 @@ export function registerAuthRoutes(router) {
     for (const a of admins) {
       createNotification(ctx.db, {
         employeeId: a.id,
-        title: 'طلب تسجيل حساب جديد بانتظار موافقتك',
-        body: `${fullName} (${email})`,
+        title: accountType === 'client'
+          ? 'طلب تسجيل عميل جديد بانتظار موافقتك'
+          : 'طلب تسجيل حساب جديد بانتظار موافقتك',
+        body: accountType === 'client' && companyName
+          ? `${companyName} — ${fullName} (${branchCount} فروع)`
+          : `${fullName} (${email})`,
         kind: 'info',
         referenceId: newId,
       });
@@ -67,6 +83,7 @@ export function registerAuthRoutes(router) {
     const reqRow = ctx.db
       .prepare(`
         SELECT r.id, r.full_name, r.email, r.phone, r.job_title, r.requested_department_id,
+               r.account_type, r.company_name, r.branch_count, r.branches_json, r.contacts_json,
                d.name AS requested_department_name, r.note, r.status, r.created_at
         FROM registration_requests r
         LEFT JOIN departments d ON d.id = r.requested_department_id
@@ -76,7 +93,9 @@ export function registerAuthRoutes(router) {
 
     sendJson(ctx.res, 201, {
       request: reqRow,
-      message: 'تم إرسال طلب تسجيل الحساب بنجاح وهو الآن بانتظار موافقة مدير النظام.',
+      message: accountType === 'client'
+        ? 'تم إرسال طلب تسجيل العميل بنجاح وهو الآن بانتظار موافقة مدير النظام.'
+        : 'تم إرسال طلب تسجيل الحساب بنجاح وهو الآن بانتظار موافقة مدير النظام.',
     });
   });
 
@@ -84,6 +103,7 @@ export function registerAuthRoutes(router) {
     const requests = ctx.db
       .prepare(`
         SELECT r.id, r.full_name, r.email, r.phone, r.job_title, r.requested_department_id,
+               r.account_type, r.company_name, r.branch_count, r.branches_json, r.contacts_json,
                d.name AS requested_department_name, r.note, r.status,
                r.reviewed_by, rv.full_name AS reviewer_name, r.review_note,
                r.created_at, r.reviewed_at
@@ -125,18 +145,21 @@ export function registerAuthRoutes(router) {
       return;
     }
 
-    const role = ['admin', 'supervisor', 'agent'].includes(body.role) ? body.role : 'agent';
-    const departmentId = body.department_id ? Number(body.department_id) : (reqRow.requested_department_id || null);
-    const shiftId = body.shift_id ? Number(body.shift_id) : 1;
-    const basePerms = defaultPermissionsForRole(role);
-    if (body.permissions && typeof body.permissions === 'object') {
+    const isClient = reqRow.account_type === 'client' || body.role === 'client';
+    const role = isClient ? 'client' : (['admin', 'supervisor', 'agent'].includes(body.role) ? body.role : 'agent');
+    const departmentId = isClient ? null : (body.department_id ? Number(body.department_id) : (reqRow.requested_department_id || null));
+    const shiftId = isClient ? null : (body.shift_id ? Number(body.shift_id) : 1);
+    const basePerms = isClient
+      ? Object.fromEntries(ALL_PERMISSION_KEYS.map((k) => [k, false]))
+      : defaultPermissionsForRole(role);
+    if (!isClient && body.permissions && typeof body.permissions === 'object') {
       for (const k of ALL_PERMISSION_KEYS) {
         if (typeof body.permissions[k] === 'boolean') basePerms[k] = body.permissions[k];
       }
     }
 
     const countRow = ctx.db.prepare('SELECT COALESCE(MAX(id), 100) AS max_id FROM employees').get();
-    const code = `MSR-${101 + Number(countRow.max_id)}`;
+    const code = isClient ? `CLN-${101 + Number(countRow.max_id)}` : `MSR-${101 + Number(countRow.max_id)}`;
     const color = REG_AVATAR_COLORS[Number(countRow.max_id) % REG_AVATAR_COLORS.length];
 
     const empInfo = ctx.db
@@ -153,12 +176,36 @@ export function registerAuthRoutes(router) {
         reqRow.phone || '',
         reqRow.password_hash,
         role,
-        String(body.job_title || reqRow.job_title || 'موظف').trim(),
+        String(body.job_title || reqRow.job_title || (isClient ? 'عميل' : 'موظف')).trim(),
         departmentId,
         shiftId,
         color,
         JSON.stringify(basePerms)
       );
+
+    const empId = Number(empInfo.lastInsertRowid);
+    if (isClient) {
+      const cInfo = ctx.db
+        .prepare('INSERT INTO clients (employee_id, company_name, branch_count, created_at) VALUES (?, ?, ?, ?)')
+        .run(empId, reqRow.company_name || reqRow.full_name, Math.max(1, Number(reqRow.branch_count || 1)), now);
+      const clientId = Number(cInfo.lastInsertRowid);
+      let branches = [];
+      let contacts = [];
+      try { branches = JSON.parse(reqRow.branches_json || '[]'); } catch { branches = []; }
+      try { contacts = JSON.parse(reqRow.contacts_json || '[]'); } catch { contacts = []; }
+      for (const b of branches) {
+        if (!b || !String(b.name || '').trim()) continue;
+        ctx.db
+          .prepare('INSERT INTO client_branches (client_id, name, address, lat, lng, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(clientId, String(b.name).trim(), String(b.address || '').trim(), b.lat ?? null, b.lng ?? null, now);
+      }
+      for (const c of contacts) {
+        if (!c || !String(c.full_name || '').trim()) continue;
+        ctx.db
+          .prepare('INSERT INTO client_contacts (client_id, full_name, phone, role_label, created_at) VALUES (?, ?, ?, ?, ?)')
+          .run(clientId, String(c.full_name).trim(), String(c.phone || '').trim(), String(c.role_label || 'مسؤول فرع').trim(), now);
+      }
+    }
 
     ctx.db
       .prepare(`
@@ -177,7 +224,7 @@ export function registerAuthRoutes(router) {
         LEFT JOIN shifts s ON s.id = e.shift_id
         WHERE e.id = ?
       `)
-      .get(Number(empInfo.lastInsertRowid));
+      .get(empId);
 
     sendJson(ctx.res, 200, {
       status: 'approved',

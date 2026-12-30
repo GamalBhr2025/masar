@@ -318,7 +318,7 @@ class MasarDemoBackend {
         shiftName: 'الوردية المسائية',
         shiftStartTime: '16:00',
         shiftEndTime: '00:00',
-        status: 'active',
+        status: 'on_leave',
         avatarColor: '#047857',
         currentLat: 30.0398,
         currentLng: 31.2290,
@@ -352,6 +352,18 @@ class MasarDemoBackend {
           viewAllAttendance: true,
           showLeaves: true,
         ),
+      ),
+      Employee(
+        id: 8,
+        employeeCode: 'CLN-201',
+        fullName: 'هشام عبدالحميد',
+        email: 'client@masar.local',
+        phone: '+20 100 777 8899',
+        role: 'client',
+        jobTitle: 'مدير تشغيل شركة النيل المالية',
+        status: 'active',
+        avatarColor: '#0284C7',
+        permissions: const {},
       ),
     ];
 
@@ -1514,28 +1526,29 @@ class MasarDemoBackend {
       final tLat = (t['client_lat'] as num?)?.toDouble();
       final tLng = (t['client_lng'] as num?)?.toDouble();
       if (tLat == null || tLng == null) continue;
-      Employee? nearest;
-      double bestKm = 9999;
       for (final e in _employees) {
-        if (e.role == 'admin' || e.currentLat == null || e.currentLng == null) continue;
+        if (e.role == 'client' || e.currentLat == null || e.currentLng == null) continue;
         final d = haversineKm(e.currentLat!, e.currentLng!, tLat, tLng);
-        if (d <= 3.0 && d < bestKm) {
-          bestKm = d;
-          nearest = e;
+        if (d <= 3.0) {
+          final isOnLeave = e.status == 'on_leave';
+          final busyCount = _tickets
+              .where((tk) => tk['assignee_id'] == e.id && tk['status'] != 'resolved' && tk['status'] != 'closed')
+              .length;
+          alerts.add(NearbyAlert(
+            ticketId: t['id'] as int,
+            ticketNumber: t['ticket_number'] as String,
+            ticketTitle: t['title'] as String,
+            technicianId: e.id,
+            technicianName: e.fullName,
+            availabilityStatus: isOnLeave ? 'on_leave' : (busyCount > 0 ? 'busy' : 'available'),
+            availabilityLabel: isOnLeave ? 'في إجازة' : (busyCount > 0 ? 'في مهمة' : 'متاح'),
+            distanceKm: d,
+            priority: t['priority'] as String,
+          ));
         }
       }
-      if (nearest != null) {
-        alerts.add(NearbyAlert(
-          ticketId: t['id'] as int,
-          ticketNumber: t['ticket_number'] as String,
-          ticketTitle: t['title'] as String,
-          technicianId: nearest.id,
-          technicianName: nearest.fullName,
-          distanceKm: bestKm,
-          priority: t['priority'] as String,
-        ));
-      }
     }
+    alerts.sort((a, b) => a.distanceKm.compareTo(b.distanceKm));
     return {
       'zone': _zone,
       'technicians': _employees.where((e) => e.currentLat != null && e.currentLng != null).toList(),
@@ -1792,5 +1805,198 @@ class MasarDemoBackend {
     for (final n in _notifications) {
       n['is_read'] = true;
     }
+  }
+
+  // --- v2.8.0: Client Portal, Compressed Media Retention & Backup Manifest ---
+  int _retentionDays = 60;
+  int _warnDays = 7;
+  final List<ClientBranch> _clientBranches = [
+    const ClientBranch(id: 1, name: 'فرع وسط البلد', address: 'شارع طلعت حرب، القاهرة', lat: 30.0628, lng: 31.2492),
+    const ClientBranch(id: 2, name: 'فرع المعادي', address: 'شارع 9، المعادي، القاهرة', lat: 29.9602, lng: 31.2569),
+  ];
+  final List<ClientContact> _clientContacts = [
+    const ClientContact(id: 1, fullName: 'مصطفى كامل', phone: '+20 100 333 4455', roleLabel: 'مدير فرع وسط البلد', branchName: 'فرع وسط البلد'),
+    const ClientContact(id: 2, fullName: 'رانيا محمود', phone: '+20 100 666 7788', roleLabel: 'مسؤولة فرع المعادي', branchName: 'فرع المعادي'),
+  ];
+  final List<Map<String, dynamic>> _clientMedia = [
+    {
+      'media_id': 1,
+      'ticket_number': 'TK-2041',
+      'ticket_title': 'توقف خادم البريد الداخلي — فرع وسط البلد',
+      'client_name': 'شركة النيل المالية',
+      'branch_name': 'فرع وسط البلد',
+      'requested_by': 'هشام عبدالحميد',
+      'accepted_by': 'سارة العلي',
+      'technician_name': 'عمر فاروق',
+      'file_name': 'ups_fault_compressed.jpg',
+      'size_bytes': 124800,
+      'created_at': DateTime.now().subtract(const Duration(days: 57)).toIso8601String(),
+      'expires_at': DateTime.now().add(const Duration(days: 3)).toIso8601String(),
+      'deleted': false,
+    },
+  ];
+
+  String scanNearby({double radiusKm = 3}) {
+    final alerts = getMapOverview()['nearbyAlerts'] as List<NearbyAlert>;
+    if (alerts.isEmpty) return 'لا توجد حالات قرب جديدة تحتاج إرسال تنبيه';
+    for (final a in alerts) {
+      _notifications = [
+        {
+          'id': _nextNotifId++,
+          'title': 'تنبيه قرب: ${a.technicianName} (${a.availabilityLabel})',
+          'body': 'على بُعد ${a.distanceKm} كم من المهمة ${a.ticketNumber}: ${a.ticketTitle}',
+          'kind': 'nearby',
+          'reference_id': a.ticketId,
+          'is_read': false,
+          'created_at': DateTime.now().toIso8601String(),
+        },
+        ..._notifications,
+      ];
+    }
+    return 'تم إرسال ${alerts.length} تنبيه قرب للمديرين (بما يشمل الموظفين المتاحين أو في إجازة)';
+  }
+
+  Map<String, dynamic> getClientProfile() => {
+        'company_name': 'شركة النيل المالية',
+        'branch_count': _clientBranches.length,
+        'branches': List<ClientBranch>.from(_clientBranches),
+        'contacts': List<ClientContact>.from(_clientContacts),
+      };
+
+  ClientBranch addClientBranch({required String name, String address = ''}) {
+    final b = ClientBranch(id: _clientBranches.length + 1, name: name, address: address);
+    _clientBranches.add(b);
+    return b;
+  }
+
+  ClientContact addClientContact({required String fullName, String phone = '', String roleLabel = 'مسؤول فرع'}) {
+    final c = ClientContact(id: _clientContacts.length + 1, fullName: fullName, phone: phone, roleLabel: roleLabel);
+    _clientContacts.add(c);
+    return c;
+  }
+
+  List<Map<String, dynamic>> getClientTickets() {
+    return _tickets.map((t) {
+      final mediaCount = _clientMedia.where((m) => m['ticket_number'] == t['ticket_number'] && m['deleted'] != true).length;
+      return {
+        'id': t['id'],
+        'ticket_number': t['ticket_number'],
+        'title': t['title'],
+        'description': t['description'],
+        'priority': t['priority'],
+        'status': t['status'],
+        'field_status': t['field_status'],
+        'client_branch_name': t['client_address'] ?? 'فرع وسط البلد',
+        'accepted_by_name': t['supervisor_name'] ?? 'لم يُقبل بعد',
+        'technician_name': t['assignee_name'] ?? 'غير مسند',
+        'media_count': mediaCount,
+        'created_at': t['created_at'],
+      };
+    }).toList();
+  }
+
+  String createClientTicket(Map<String, dynamic> p) {
+    final branchName = (p['branch_name'] ?? 'فرع وسط البلد').toString();
+    final created = createTicket({
+      'title': p['title'] ?? '',
+      'description': p['description'] ?? '',
+      'requester_name': 'شركة النيل المالية',
+      'client_address': branchName,
+      'priority': p['priority'] ?? 'medium',
+      'category': 'طلب صيانة عميل',
+    });
+    final atts = (p['attachments'] as List<dynamic>? ?? []);
+    for (final a in atts) {
+      if (a is Map) {
+        _clientMedia.add({
+          'media_id': _clientMedia.length + 1,
+          'ticket_number': created.ticketNumber,
+          'ticket_title': created.title,
+          'client_name': 'شركة النيل المالية',
+          'branch_name': branchName,
+          'requested_by': currentUser?.fullName ?? 'عميل',
+          'accepted_by': 'لم يُقبل بعد',
+          'technician_name': 'غير مسند',
+          'file_name': a['file_name'] ?? 'fault_compressed.jpg',
+          'size_bytes': a['size_bytes'] ?? 96000,
+          'created_at': DateTime.now().toIso8601String(),
+          'expires_at': DateTime.now().add(Duration(days: _retentionDays)).toIso8601String(),
+          'deleted': false,
+        });
+      }
+    }
+    return 'تم إرسال طلب الصيانة (${created.ticketNumber}) بنجاح وسيتم متابعته من قِبل الفريق الفني.';
+  }
+
+  MediaStats getMediaStats() {
+    final active = _clientMedia.where((m) => m['deleted'] != true).toList();
+    final now = DateTime.now();
+    final warnAt = now.add(Duration(days: _warnDays));
+    final expiring = active.where((m) => DateTime.parse(m['expires_at'] as String).isBefore(warnAt)).toList();
+    final expired = active.where((m) => DateTime.parse(m['expires_at'] as String).isBefore(now)).toList();
+    return MediaStats(
+      retentionDays: _retentionDays,
+      warnDays: _warnDays,
+      maxFileBytes: 512000,
+      totalFiles: active.length,
+      totalBytes: active.fold<int>(0, (s, m) => s + (m['size_bytes'] as int)),
+      expiringSoonCount: expiring.length,
+      expiringSoonBytes: expiring.fold<int>(0, (s, m) => s + (m['size_bytes'] as int)),
+      expiredCount: expired.length,
+      cleanedCount: _clientMedia.where((m) => m['deleted'] == true).length,
+    );
+  }
+
+  String saveMediaSettings({required int retentionDays, required int warnDays}) {
+    _retentionDays = retentionDays;
+    _warnDays = warnDays;
+    return 'تم حفظ إعدادات الاحتفاظ بالصور ($_retentionDays يوماً، والتنبيه قبل $_warnDays أيام).';
+  }
+
+  String notifyExpiringMedia() {
+    final stats = getMediaStats();
+    final kb = (stats.expiringSoonBytes / 1024).round();
+    _notifications = [
+      {
+        'id': _nextNotifId++,
+        'title': 'تذكير: أرشفة الصور قبل حذف الذاكرة',
+        'body': 'يوجد ${stats.expiringSoonCount} صورة ($kb KB) تقترب من الانتهاء. يُنصح بأخذ نسخة احتياطية مؤرشفة الآن.',
+        'kind': 'info',
+        'reference_id': null,
+        'is_read': false,
+        'created_at': DateTime.now().toIso8601String(),
+      },
+      ..._notifications,
+    ];
+    return 'تم إرسال تنبيه أرشفة لمدير النظام (${stats.expiringSoonCount} ملفات).';
+  }
+
+  Map<String, dynamic> getBackupManifest() {
+    final active = _clientMedia.where((m) => m['deleted'] != true).toList();
+    final archive = <String, Map<String, List<Map<String, dynamic>>>>{};
+    for (final m in active) {
+      final dateKey = (m['created_at'] as String).substring(0, 10);
+      final branchKey = (m['branch_name'] ?? 'فرع غير محدد') as String;
+      archive.putIfAbsent(dateKey, () => {});
+      archive[dateKey]!.putIfAbsent(branchKey, () => []);
+      archive[dateKey]![branchKey]!.add(m);
+    }
+    return {
+      'generated_at': DateTime.now().toIso8601String(),
+      'total_files': active.length,
+      'archive': archive,
+    };
+  }
+
+  String cleanupExpiredMedia() {
+    final now = DateTime.now();
+    int cleaned = 0;
+    for (final m in _clientMedia) {
+      if (m['deleted'] != true && DateTime.parse(m['expires_at'] as String).isBefore(now)) {
+        m['deleted'] = true;
+        cleaned++;
+      }
+    }
+    return 'تم تنظيف $cleaned صورة منتهية الصلاحية مع الاحتفاظ الكامل بجميع بيانات المهام والتقارير.';
   }
 }

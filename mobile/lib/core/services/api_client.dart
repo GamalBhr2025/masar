@@ -600,4 +600,87 @@ class MasarApiClient {
     }
     await _request('POST', '/api/notifications/read-all');
   }
+
+  Future<String> scanNearby({double radiusKm = 3}) async {
+    if (_demo != null) return _demo!.scanNearby(radiusKm: radiusKm);
+    final data = await _request('POST', '/api/map/scan-nearby', body: {'radius_km': radiusKm});
+    return (data['message'] as String?) ?? 'تم فحص القرب الجغرافي';
+  }
+
+  Future<Map<String, dynamic>> getClientProfile() async {
+    if (_demo != null) return _demo!.getClientProfile();
+    final data = await _request('GET', '/api/client/profile');
+    return {
+      'company_name': (data['client']?['company_name'] ?? '') as String,
+      'branch_count': (data['client']?['branch_count'] ?? 0) as int,
+      'branches': (data['branches'] as List<dynamic>? ?? [])
+          .map((e) => ClientBranch.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      'contacts': (data['contacts'] as List<dynamic>? ?? [])
+          .map((e) => ClientContact.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    };
+  }
+
+  Future<ClientBranch> addClientBranch({required String name, String address = ''}) async {
+    if (_demo != null) return _demo!.addClientBranch(name: name, address: address);
+    final data = await _request('POST', '/api/client/branches', body: {'name': name, 'address': address});
+    return ClientBranch.fromJson(data['branch'] as Map<String, dynamic>);
+  }
+
+  Future<ClientContact> addClientContact({required String fullName, String phone = '', String roleLabel = 'مسؤول فرع'}) async {
+    if (_demo != null) return _demo!.addClientContact(fullName: fullName, phone: phone, roleLabel: roleLabel);
+    final data = await _request('POST', '/api/client/contacts', body: {
+      'full_name': fullName,
+      'phone': phone,
+      'role_label': roleLabel,
+    });
+    return ClientContact.fromJson(data['contact'] as Map<String, dynamic>);
+  }
+
+  Future<List<Map<String, dynamic>>> getClientTickets() async {
+    if (_demo != null) return _demo!.getClientTickets();
+    final data = await _request('GET', '/api/client/tickets');
+    return (data['tickets'] as List<dynamic>? ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  Future<String> createClientTicket(Map<String, dynamic> payload) async {
+    if (_demo != null) return _demo!.createClientTicket(payload);
+    final data = await _request('POST', '/api/client/tickets', body: payload);
+    return (data['message'] as String?) ?? 'تم إرسال طلب الصيانة بنجاح';
+  }
+
+  Future<MediaStats> getMediaStats() async {
+    if (_demo != null) return _demo!.getMediaStats();
+    final data = await _request('GET', '/api/media/stats');
+    return MediaStats.fromJson(data);
+  }
+
+  Future<String> saveMediaSettings({required int retentionDays, required int warnDays}) async {
+    if (_demo != null) return _demo!.saveMediaSettings(retentionDays: retentionDays, warnDays: warnDays);
+    final data = await _request('PUT', '/api/media/settings', body: {
+      'retention_days': retentionDays,
+      'warn_days': warnDays,
+    });
+    return (data['message'] as String?) ?? 'تم الحفظ';
+  }
+
+  Future<String> notifyExpiringMedia() async {
+    if (_demo != null) return _demo!.notifyExpiringMedia();
+    final data = await _request('POST', '/api/media/notify-expiring');
+    return (data['message'] as String?) ?? 'تم إرسال التنبيه';
+  }
+
+  Future<Map<String, dynamic>> getBackupManifest() async {
+    if (_demo != null) return _demo!.getBackupManifest();
+    return _request('GET', '/api/media/backup-manifest');
+  }
+
+  Future<String> cleanupExpiredMedia() async {
+    if (_demo != null) return _demo!.cleanupExpiredMedia();
+    final data = await _request('POST', '/api/media/cleanup');
+    return (data['message'] as String?) ?? 'تم التنظيف';
+  }
 }

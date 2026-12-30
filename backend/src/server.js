@@ -9,6 +9,7 @@ import { registerNotificationRoutes } from './routes/notifications.js';
 import { registerDashboardRoutes } from './routes/dashboard.js';
 import { registerFieldRoutes } from './routes/field.js';
 import { registerInternalRequestRoutes } from './routes/requests.js';
+import { registerClientRoutes } from './routes/client.js';
 import { HttpError, sendJson, setCorsHeaders } from './utils/http.js';
 import { Router } from './utils/router.js';
 
@@ -38,6 +39,7 @@ export function createApp({ dbPath, seed = true } = {}) {
   registerDashboardRoutes(router);
   registerFieldRoutes(router);
   registerInternalRequestRoutes(router);
+  registerClientRoutes(router);
 
   const server = http.createServer(async (req, res) => {
     setCorsHeaders(res);

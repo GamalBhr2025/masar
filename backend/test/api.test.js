@@ -496,3 +496,90 @@ test('v2.7.0: new user registration request requires admin approval', async () =
   assert.equal(okLogin.status, 200);
   assert.equal(okLogin.data.user.email, 'kareem@masar.local');
 });
+
+test('v2.8.0: nearby scan alerts managers even for employees on_leave or idle', async () => {
+  // Put employee 6 on leave near TK-2045 (unassigned)
+  db.prepare("UPDATE employees SET status = 'on_leave', current_lat = 30.0413, current_lng = 31.2269 WHERE id = 6").run();
+
+  const overview = await api('/api/map/overview?radius_km=3', { token: supervisorToken });
+  assert.equal(overview.status, 200);
+  const onLeaveHit = overview.data.nearbyAlerts.find((a) => a.technician_id === 6);
+  assert.ok(onLeaveHit);
+  assert.equal(onLeaveHit.availability_status, 'on_leave');
+  assert.equal(onLeaveHit.availability_label, 'في إجازة');
+
+  const scan = await api('/api/map/scan-nearby', {
+    method: 'POST',
+    token: supervisorToken,
+    body: { radius_km: 3 },
+  });
+  assert.equal(scan.status, 200);
+  assert.ok(scan.data.notifiedCount >= 1);
+
+  // Deduplication prevents duplicate alert immediately after
+  const scan2 = await api('/api/map/scan-nearby', {
+    method: 'POST',
+    token: supervisorToken,
+    body: { radius_km: 3 },
+  });
+  assert.equal(scan2.data.notifiedCount, 0);
+});
+
+test('v2.8.0: client portal ticket with compressed photo, media stats, backup manifest, and cleanup', async () => {
+  const clLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'client@masar.local', password: 'Masar@2026' },
+  });
+  assert.equal(clLogin.status, 200);
+  assert.equal(clLogin.data.user.role, 'client');
+  const clToken = clLogin.data.token;
+
+  const profile = await api('/api/client/profile', { token: clToken });
+  assert.equal(profile.status, 200);
+  assert.equal(profile.data.client.company_name, 'شركة النيل المالية');
+  assert.ok(profile.data.branches.length >= 2);
+  assert.ok(profile.data.contacts.length >= 2);
+
+  // Reject oversized image (>500KB)
+  const tooBig = await api('/api/client/tickets', {
+    method: 'POST',
+    token: clToken,
+    body: {
+      title: 'عطل ضخم',
+      description: 'تجربة حجم زائد',
+      attachments: [{ file_name: 'huge.jpg', size_bytes: 900000, base64_data: 'abc' }],
+    },
+  });
+  assert.equal(tooBig.status, 413);
+
+  // Accept compressed photo
+  const created = await api('/api/client/tickets', {
+    method: 'POST',
+    token: clToken,
+    body: {
+      title: 'عطل تكييف غرفة السيرفرات',
+      description: 'ارتفاع درجة الحرارة داخل الغرفة',
+      branch_id: profile.data.branches[0].id,
+      priority: 'high',
+      attachments: [{ file_name: 'ac_fault.jpg', size_bytes: 92000, base64_data: 'compressed-jpeg' }],
+    },
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.ticket.media_count, 1);
+
+  // Media stats & structured backup manifest (admin only)
+  const stats = await api('/api/media/stats', { token: adminToken });
+  assert.equal(stats.status, 200);
+  assert.ok(stats.data.totalFiles >= 2);
+  assert.ok(stats.data.expiringSoonCount >= 1);
+
+  const manifest = await api('/api/media/backup-manifest', { token: adminToken });
+  assert.equal(manifest.status, 200);
+  assert.ok(manifest.data.total_files >= 2);
+  const dates = Object.keys(manifest.data.archive);
+  assert.ok(dates.length >= 1);
+
+  const notifyRes = await api('/api/media/notify-expiring', { method: 'POST', token: adminToken });
+  assert.equal(notifyRes.status, 200);
+  assert.ok(notifyRes.data.expiringCount >= 1);
+});

@@ -478,6 +478,61 @@ export function seedDatabase(db) {
     minsAgo(50).toISOString()
   );
 
+  // Demo Client account (شركة النيل المالية)
+  const clientEmpInfo = db.prepare(`
+    INSERT INTO employees
+      (employee_code, full_name, email, phone, password_hash, role, job_title, status, avatar_color, permissions_json)
+    VALUES (?, ?, ?, ?, ?, 'client', ?, 'active', '#0284C7', '{}')
+  `).run(
+    'CLN-201',
+    'هشام عبدالحميد',
+    'client@masar.local',
+    '+20 100 777 8899',
+    hashPassword('Masar@2026'),
+    'مدير تشغيل شركة النيل المالية'
+  );
+  const clientEmpId = Number(clientEmpInfo.lastInsertRowid);
+  const clientInfo = db.prepare(`
+    INSERT INTO clients (employee_id, company_name, branch_count, created_at)
+    VALUES (?, ?, 2, ?)
+  `).run(clientEmpId, 'شركة النيل المالية', minsAgo(600).toISOString());
+  const clientId = Number(clientInfo.lastInsertRowid);
+
+  const b1 = Number(db.prepare(`
+    INSERT INTO client_branches (client_id, name, address, lat, lng, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(clientId, 'فرع وسط البلد', 'شارع طلعت حرب، القاهرة', 30.0628, 31.2492, minsAgo(600).toISOString()).lastInsertRowid);
+  const b2 = Number(db.prepare(`
+    INSERT INTO client_branches (client_id, name, address, lat, lng, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(clientId, 'فرع المعادي', 'شارع 9، المعادي، القاهرة', 29.9602, 31.2569, minsAgo(600).toISOString()).lastInsertRowid);
+
+  db.prepare(`
+    INSERT INTO client_contacts (client_id, branch_id, full_name, phone, role_label, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(clientId, b1, 'مصطفى كامل', '+20 100 333 4455', 'مدير فرع وسط البلد', minsAgo(600).toISOString());
+  db.prepare(`
+    INSERT INTO client_contacts (client_id, branch_id, full_name, phone, role_label, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(clientId, b2, 'رانيا محمود', '+20 100 666 7788', 'مسؤولة فرع المعادي', minsAgo(600).toISOString());
+
+  // Sample compressed fault photo expiring in 3 days to demonstrate backup warning
+  db.prepare(`
+    INSERT INTO task_media
+      (ticket_id, client_id, branch_name, uploader_id, file_name, mime_type, size_bytes, base64_data, created_at, expires_at)
+    VALUES (?, ?, ?, ?, ?, 'image/jpeg', ?, ?, ?, ?)
+  `).run(
+    ticketIds[0],
+    clientId,
+    'فرع وسط البلد',
+    clientEmpId,
+    'ups_fault_compressed.jpg',
+    124800,
+    'sample-compressed-jpeg-placeholder',
+    minsAgo(60 * 24 * 57).toISOString(),
+    new Date(now + 3 * 86_400_000).toISOString()
+  );
+
   return true;
 }
 

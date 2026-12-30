@@ -9,6 +9,7 @@ import '../evaluations/evaluations_screen.dart';
 import '../notifications/notifications_screen.dart';
 import '../permissions/permissions_screen.dart';
 import '../auth/registration_requests_screen.dart';
+import '../settings/storage_backup_screen.dart';
 import '../settings/ui_settings_screen.dart';
 
 class MoreScreen extends StatelessWidget {
@@ -80,9 +81,19 @@ class MoreScreen extends StatelessWidget {
             icon: Icons.person_add_alt_1_outlined,
             color: AppColors.warning,
             title: 'طلبات تسجيل الحسابات الجديدة',
-            subtitle: 'مراجعة طلبات المستخدمين الجدد وتحديد القسم والصلاحيات',
+            subtitle: 'مراجعة طلبات المستخدمين والعملاء وتحديد الصلاحيات',
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => RegistrationRequestsScreen(api: api)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _MenuCard(
+            icon: Icons.cloud_upload_outlined,
+            color: AppColors.secondary,
+            title: 'إدارة الصور والنسخ الاحتياطي',
+            subtitle: 'مدة حفظ الصور، التنبيهات، والأرشفة حسب اليوم والفرع',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => StorageBackupScreen(api: api)),
             ),
           ),
           const SizedBox(height: 10),

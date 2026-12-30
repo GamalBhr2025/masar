@@ -68,7 +68,10 @@ class _LoginScreenState extends State<LoginScreen> {
     final phoneCtrl = TextEditingController();
     final passCtrl = TextEditingController();
     final jobCtrl = TextEditingController();
+    final companyCtrl = TextEditingController();
+    final branchCountCtrl = TextEditingController(text: '1');
     final noteCtrl = TextEditingController();
+    String accountType = 'employee';
     widget.api.setBaseUrl(_serverCtrl.text);
     final depts = await widget.api.getPublicDepartments();
     int? deptId = depts.isNotEmpty ? depts.first['id'] as int? : null;
@@ -94,11 +97,38 @@ class _LoginScreenState extends State<LoginScreen> {
                 const Text('طلب تسجيل حساب جديد', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 4),
                 const Text(
-                  'لن يتم تفعيل الدخول إلا بعد موافقة مدير النظام وتحديد القسم والصلاحيات.',
+                  'لن يتم تفعيل الدخول إلا بعد موافقة مدير النظام وتحديد الصلاحيات.',
                   style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('موظف بالشركة'),
+                      selected: accountType == 'employee',
+                      onSelected: (_) => setS(() => accountType = 'employee'),
+                    ),
+                    ChoiceChip(
+                      label: const Text('عميل (صيانة فروع)'),
+                      selected: accountType == 'client',
+                      onSelected: (_) => setS(() => accountType = 'client'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
                 TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'الاسم الكامل *')),
+                if (accountType == 'client') ...[
+                  const SizedBox(height: 8),
+                  TextField(controller: companyCtrl, decoration: const InputDecoration(labelText: 'اسم المكان / الشركة *')),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: branchCountCtrl,
+                    keyboardType: TextInputType.number,
+                    textDirection: TextDirection.ltr,
+                    decoration: const InputDecoration(labelText: 'عدد الفروع'),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 TextField(
                   controller: emailCtrl,
@@ -121,19 +151,29 @@ class _LoginScreenState extends State<LoginScreen> {
                   decoration: const InputDecoration(labelText: 'كلمة المرور المطلوبة (6 أحرف على الأقل) *'),
                 ),
                 const SizedBox(height: 8),
-                TextField(controller: jobCtrl, decoration: const InputDecoration(labelText: 'المسمى الوظيفي المطلوب')),
-                const SizedBox(height: 8),
-                if (depts.isNotEmpty)
-                  DropdownButtonFormField<int?>(
-                    initialValue: deptId,
-                    decoration: const InputDecoration(labelText: 'القسم المقترح'),
-                    items: depts
-                        .map((d) => DropdownMenuItem<int?>(value: d['id'] as int, child: Text('${d['name']}')))
-                        .toList(),
-                    onChanged: (v) => setS(() => deptId = v),
+                if (accountType == 'employee') ...[
+                  TextField(controller: jobCtrl, decoration: const InputDecoration(labelText: 'المسمى الوظيفي المطلوب')),
+                  const SizedBox(height: 8),
+                  if (depts.isNotEmpty)
+                    DropdownButtonFormField<int?>(
+                      initialValue: deptId,
+                      decoration: const InputDecoration(labelText: 'القسم المقترح'),
+                      items: depts
+                          .map((d) => DropdownMenuItem<int?>(value: d['id'] as int, child: Text('${d['name']}')))
+                          .toList(),
+                      onChanged: (v) => setS(() => deptId = v),
+                    ),
+                  const SizedBox(height: 8),
+                ],
+                TextField(
+                  controller: noteCtrl,
+                  maxLines: 2,
+                  decoration: InputDecoration(
+                    labelText: accountType == 'client'
+                        ? 'أسماء الفروع والمسؤولين (اختياري)'
+                        : 'ملاحظة للإدارة (اختياري)',
                   ),
-                const SizedBox(height: 8),
-                TextField(controller: noteCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'ملاحظة للإدارة (اختياري)')),
+                ),
                 const SizedBox(height: 12),
                 FilledButton.icon(
                   onPressed: submitting
@@ -148,6 +188,9 @@ class _LoginScreenState extends State<LoginScreen> {
                           setS(() => submitting = true);
                           try {
                             final msg = await widget.api.submitRegistrationRequest({
+                              'account_type': accountType,
+                              'company_name': companyCtrl.text.trim(),
+                              'branch_count': int.tryParse(branchCountCtrl.text) ?? 1,
                               'full_name': nameCtrl.text.trim(),
                               'email': emailCtrl.text.trim(),
                               'phone': phoneCtrl.text.trim(),
@@ -385,6 +428,11 @@ class _LoginScreenState extends State<LoginScreen> {
                           avatar: const Icon(Icons.account_balance_wallet_outlined, size: 18),
                           label: const Text('محاسب'),
                           onPressed: () => _fillDemo('accountant@masar.local'),
+                        ),
+                        ActionChip(
+                          avatar: const Icon(Icons.storefront_outlined, size: 18),
+                          label: const Text('عميل'),
+                          onPressed: () => _fillDemo('client@masar.local'),
                         ),
                       ],
                     ),
