@@ -22,6 +22,7 @@ class MasarDemoBackend {
   late List<Map<String, dynamic>> _internalRequests;
   late List<Map<String, dynamic>> _notifications;
   late List<Map<String, dynamic>> _subtasks;
+  Map<String, bool> _uiSettings = Map<String, bool>.from(UiSettings.defaults);
 
   int _nextTicketId = 6;
   int _nextNoteId = 4;
@@ -729,6 +730,13 @@ class MasarDemoBackend {
   }
 
   List<PermissionDefinition> getPermissionDefs() => _permDefs;
+
+  UiSettings getUiSettings() => UiSettings(Map<String, bool>.from(_uiSettings));
+
+  UiSettings saveUiSettings(Map<String, bool> next) {
+    _uiSettings = Map<String, bool>.from(UiSettings.defaults)..addAll(next);
+    return UiSettings(Map<String, bool>.from(_uiSettings));
+  }
 
   Employee updatePermissions(int employeeId, Map<String, bool> permissions) {
     final idx = _employees.indexWhere((e) => e.id == employeeId);

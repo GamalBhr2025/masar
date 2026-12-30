@@ -291,3 +291,33 @@ test('edit ticket, multi-technician subtasks, checklist toggle and select_all', 
   assert.equal(detail.status, 200);
   assert.ok(detail.data.subtasks.length >= 3);
 });
+
+test('admin can update UI settings dashboard config, agent is forbidden', async () => {
+  const initial = await api('/api/settings/ui', { token: agentToken });
+  assert.equal(initial.status, 200);
+  assert.equal(initial.data.settings.show_dashboard_kpis, true);
+  assert.equal(initial.data.settings.enforce_gps, true);
+
+  const denied = await api('/api/settings/ui', {
+    method: 'PUT',
+    token: agentToken,
+    body: { settings: { show_dashboard_kpis: false } },
+  });
+  assert.equal(denied.status, 403);
+
+  const saved = await api('/api/settings/ui', {
+    method: 'PUT',
+    token: adminToken,
+    body: {
+      settings: {
+        show_dashboard_workload: false,
+        tech_show_leaves: false,
+        tech_show_requests: true,
+      },
+    },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.settings.show_dashboard_workload, false);
+  assert.equal(saved.data.settings.tech_show_leaves, false);
+  assert.equal(saved.data.settings.tech_show_requests, true);
+});

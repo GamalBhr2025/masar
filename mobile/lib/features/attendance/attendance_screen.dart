@@ -8,11 +8,13 @@ import '../../core/widgets/common_widgets.dart';
 class AttendanceScreen extends StatefulWidget {
   final MasarApiClient api;
   final Employee currentUser;
+  final UiSettings uiSettings;
 
   const AttendanceScreen({
     super.key,
     required this.api,
     required this.currentUser,
+    this.uiSettings = const UiSettings(),
   });
 
   @override
@@ -273,6 +275,15 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final showLeaves = widget.currentUser.isManager || widget.uiSettings.techShowLeaves;
+    if (!showLeaves) {
+      return _loading && _records.isEmpty && _myHistory.isEmpty
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null && _records.isEmpty && _myHistory.isEmpty
+              ? ErrorBanner(message: _error!, onRetry: _load)
+              : _buildAttendanceTab();
+    }
+
     return DefaultTabController(
       length: 2,
       child: Column(
@@ -435,35 +446,37 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 14),
-          const SectionHeader(title: 'أوقات حضوري وانصرافي'),
-          const SizedBox(height: 8),
-          if (_myHistory.isEmpty)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(14),
-                child: Text('لا توجد سجلات حضور سابقة لك بعد.', style: TextStyle(color: AppColors.textSecondary)),
-              ),
-            )
-          else
-            ..._myHistory.map((r) => Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.access_time_filled_rounded, color: AppColors.primary),
-                      title: Text(r.workDate, style: const TextStyle(fontWeight: FontWeight.w700)),
-                      subtitle: Text(
-                        'حضور: ${MasarLabels.formatIsoTime(r.checkIn)}  •  انصراف: ${MasarLabels.formatIsoTime(r.checkOut)}${r.workMinutes > 0 ? "  •  ${MasarLabels.formatMinutes(r.workMinutes)}" : ""}',
-                        style: const TextStyle(fontSize: 12.5),
-                      ),
-                      trailing: StatusBadge(
-                        label: MasarLabels.attendanceStatus(r.status),
-                        color: r.status == 'present' ? AppColors.success : AppColors.warning,
-                        backgroundColor: r.status == 'present' ? AppColors.successSoft : AppColors.warningSoft,
+          if (widget.currentUser.isManager || widget.uiSettings.techShowAttendanceHistory) ...[
+            const SizedBox(height: 14),
+            const SectionHeader(title: 'أوقات حضوري وانصرافي'),
+            const SizedBox(height: 8),
+            if (_myHistory.isEmpty)
+              const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(14),
+                  child: Text('لا توجد سجلات حضور سابقة لك بعد.', style: TextStyle(color: AppColors.textSecondary)),
+                ),
+              )
+            else
+              ..._myHistory.map((r) => Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.access_time_filled_rounded, color: AppColors.primary),
+                        title: Text(r.workDate, style: const TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: Text(
+                          'حضور: ${MasarLabels.formatIsoTime(r.checkIn)}  •  انصراف: ${MasarLabels.formatIsoTime(r.checkOut)}${r.workMinutes > 0 ? "  •  ${MasarLabels.formatMinutes(r.workMinutes)}" : ""}',
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                        trailing: StatusBadge(
+                          label: MasarLabels.attendanceStatus(r.status),
+                          color: r.status == 'present' ? AppColors.success : AppColors.warning,
+                          backgroundColor: r.status == 'present' ? AppColors.successSoft : AppColors.warningSoft,
+                        ),
                       ),
                     ),
-                  ),
-                )),
+                  )),
+          ],
           if (widget.currentUser.isManager) ...[
             const SizedBox(height: 14),
             Row(

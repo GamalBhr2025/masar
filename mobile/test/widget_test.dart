@@ -27,6 +27,7 @@ void main() {
 
     await tester.tap(find.text('المزيد'));
     await tester.pumpAndSettle();
+    expect(find.text('إعدادات واجهة البرنامج'), findsOneWidget);
     expect(find.text('إدارة صلاحيات الموظفين'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('دليل الموظفين'),
@@ -68,6 +69,7 @@ void main() {
 
     await tester.tap(find.text('حسابي'));
     await tester.pumpAndSettle();
+    expect(find.text('إعدادات واجهة البرنامج'), findsNothing);
     expect(find.text('إدارة صلاحيات الموظفين'), findsNothing);
     expect(find.text('دليل الموظفين'), findsNothing);
   });

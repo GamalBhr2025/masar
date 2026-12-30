@@ -869,3 +869,62 @@ class DashboardData {
     );
   }
 }
+
+class UiSettings {
+  static const Map<String, bool> defaults = {
+    'show_dashboard_sla_header': true,
+    'show_dashboard_kpis': true,
+    'show_dashboard_sla_bar': true,
+    'show_dashboard_urgent_tickets': true,
+    'show_dashboard_workload': true,
+    'manager_show_map': true,
+    'manager_show_attendance': true,
+    'manager_show_departments': true,
+    'manager_show_requests': true,
+    'manager_show_evaluations': true,
+    'manager_show_employees': true,
+    'tech_show_tasks': true,
+    'tech_show_attendance': true,
+    'tech_show_attendance_history': true,
+    'tech_show_leaves': true,
+    'tech_show_requests': false,
+    'enforce_gps': true,
+  };
+
+  final Map<String, bool> values;
+
+  const UiSettings([this.values = defaults]);
+
+  bool isEnabled(String key) => values[key] ?? defaults[key] ?? true;
+
+  bool get showDashboardSlaHeader => isEnabled('show_dashboard_sla_header');
+  bool get showDashboardKpis => isEnabled('show_dashboard_kpis');
+  bool get showDashboardSlaBar => isEnabled('show_dashboard_sla_bar');
+  bool get showDashboardUrgentTickets => isEnabled('show_dashboard_urgent_tickets');
+  bool get showDashboardWorkload => isEnabled('show_dashboard_workload');
+
+  bool get managerShowMap => isEnabled('manager_show_map');
+  bool get managerShowAttendance => isEnabled('manager_show_attendance');
+  bool get managerShowDepartments => isEnabled('manager_show_departments');
+  bool get managerShowRequests => isEnabled('manager_show_requests');
+  bool get managerShowEvaluations => isEnabled('manager_show_evaluations');
+  bool get managerShowEmployees => isEnabled('manager_show_employees');
+
+  bool get techShowTasks => isEnabled('tech_show_tasks');
+  bool get techShowAttendance => isEnabled('tech_show_attendance');
+  bool get techShowAttendanceHistory => isEnabled('tech_show_attendance_history');
+  bool get techShowLeaves => isEnabled('tech_show_leaves');
+  bool get techShowRequests => isEnabled('tech_show_requests');
+
+  bool get enforceGps => isEnabled('enforce_gps');
+
+  Map<String, bool> toMap() => Map<String, bool>.from(defaults)..addAll(values);
+
+  factory UiSettings.fromJson(Map<String, dynamic> j) {
+    final map = Map<String, bool>.from(defaults);
+    for (final k in defaults.keys) {
+      if (j[k] is bool) map[k] = j[k] as bool;
+    }
+    return UiSettings(map);
+  }
+}

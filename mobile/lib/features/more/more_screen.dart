@@ -8,10 +8,13 @@ import '../employees/employees_screen.dart';
 import '../evaluations/evaluations_screen.dart';
 import '../notifications/notifications_screen.dart';
 import '../permissions/permissions_screen.dart';
+import '../settings/ui_settings_screen.dart';
 
 class MoreScreen extends StatelessWidget {
   final MasarApiClient api;
   final Employee currentUser;
+  final UiSettings uiSettings;
+  final ValueChanged<UiSettings> onUiSettingsChanged;
   final ValueChanged<int> onUnreadChanged;
   final VoidCallback onLogout;
 
@@ -19,6 +22,8 @@ class MoreScreen extends StatelessWidget {
     super.key,
     required this.api,
     required this.currentUser,
+    required this.uiSettings,
+    required this.onUiSettingsChanged,
     required this.onUnreadChanged,
     required this.onLogout,
   });
@@ -26,11 +31,14 @@ class MoreScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isMgr = currentUser.isManager;
-    final canDepts = isMgr || currentUser.can('manage_departments');
-    final canRequests = isMgr || currentUser.can('manage_internal_requests');
+    final isAdmin = currentUser.role == 'admin';
+    final canDepts = (isMgr || currentUser.can('manage_departments')) && uiSettings.managerShowDepartments;
+    final canRequests = isMgr
+        ? uiSettings.managerShowRequests
+        : (uiSettings.techShowRequests && currentUser.can('manage_internal_requests'));
     final canPerms = currentUser.can('manage_permissions');
-    final canEvals = isMgr || currentUser.can('view_evaluations');
-    final canEmps = isMgr || currentUser.can('manage_employees');
+    final canEvals = (isMgr || currentUser.can('view_evaluations')) && uiSettings.managerShowEvaluations;
+    final canEmps = (isMgr || currentUser.can('manage_employees')) && uiSettings.managerShowEmployees;
 
     return ListView(
       padding: const EdgeInsets.all(14),
@@ -66,6 +74,24 @@ class MoreScreen extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
+        if (isAdmin) ...[
+          _MenuCard(
+            icon: Icons.tune_rounded,
+            color: AppColors.primaryDark,
+            title: 'إعدادات واجهة البرنامج',
+            subtitle: 'التحكم فيما يظهر في الرئيسية وشاشات المديرين والفنيين',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => UiSettingsScreen(
+                  api: api,
+                  currentSettings: uiSettings,
+                  onSaved: onUiSettingsChanged,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
         if (canDepts) ...[
           _MenuCard(
             icon: Icons.apartment_rounded,

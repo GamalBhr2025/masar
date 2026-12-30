@@ -2,22 +2,26 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/models.dart';
 import '../../core/services/api_client.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../more/more_screen.dart';
 import '../attendance/attendance_screen.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../map/tracking_map_screen.dart';
-import '../more/more_screen.dart';
 import '../notifications/notifications_screen.dart';
 import '../tickets/tickets_screen.dart';
 
 class HomeShell extends StatefulWidget {
   final MasarApiClient api;
   final Employee currentUser;
+  final UiSettings uiSettings;
+  final ValueChanged<UiSettings> onUiSettingsChanged;
   final VoidCallback onLogout;
 
   const HomeShell({
     super.key,
     required this.api,
     required this.currentUser,
+    required this.uiSettings,
+    required this.onUiSettingsChanged,
     required this.onLogout,
   });
 
@@ -37,101 +41,115 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final user = widget.currentUser;
+    final ui = widget.uiSettings;
     final hasManagementView = user.isManager || user.can('manage_tasks') || user.can('view_map');
 
-    final List<String> titles;
-    final List<Widget> pages;
-    final List<NavigationDestination> destinations;
+    final titles = <String>[];
+    final pages = <Widget>[];
+    final destinations = <NavigationDestination>[];
 
     if (hasManagementView) {
-      titles = [
-        'مسار — لوحة القيادة',
-        'المهام والتذاكر الميدانية',
-        if (user.isManager || user.can('view_map')) 'خريطة تتبع الفنيين',
-        'الحضور بالزون والإجازات',
-        'الإدارة والأقسام والمزيد',
-      ];
-      pages = [
+      titles.add('مسار — لوحة القيادة');
+      pages.add(
         DashboardScreen(
           api: widget.api,
           currentUser: user,
+          uiSettings: ui,
           onUnreadChanged: _updateUnread,
           onOpenTickets: () => setState(() => _index = 1),
-          onOpenAttendance: () => setState(() => _index = (user.isManager || user.can('view_map')) ? 3 : 2),
+          onOpenAttendance: () {
+            final attIdx = destinations.indexWhere((d) => d.label == 'الحضور');
+            if (attIdx >= 0) setState(() => _index = attIdx);
+          },
         ),
-        TicketsScreen(api: widget.api, currentUser: user),
-        if (user.isManager || user.can('view_map'))
-          TrackingMapScreen(api: widget.api, currentUser: user),
-        AttendanceScreen(api: widget.api, currentUser: user),
-        MoreScreen(
-          api: widget.api,
-          currentUser: user,
-          onUnreadChanged: _updateUnread,
-          onLogout: widget.onLogout,
-        ),
-      ];
-      destinations = [
-        const NavigationDestination(
-          icon: Icon(Icons.dashboard_outlined),
-          selectedIcon: Icon(Icons.dashboard_rounded),
-          label: 'الرئيسية',
-        ),
-        const NavigationDestination(
-          icon: Icon(Icons.assignment_outlined),
-          selectedIcon: Icon(Icons.assignment_rounded),
-          label: 'المهام',
-        ),
-        if (user.isManager || user.can('view_map'))
-          const NavigationDestination(
-            icon: Icon(Icons.map_outlined),
-            selectedIcon: Icon(Icons.map_rounded),
-            label: 'الخريطة',
-          ),
-        const NavigationDestination(
+      );
+      destinations.add(const NavigationDestination(
+        icon: Icon(Icons.dashboard_outlined),
+        selectedIcon: Icon(Icons.dashboard_rounded),
+        label: 'الرئيسية',
+      ));
+
+      titles.add('المهام والتذاكر الميدانية');
+      pages.add(TicketsScreen(api: widget.api, currentUser: user));
+      destinations.add(const NavigationDestination(
+        icon: Icon(Icons.assignment_outlined),
+        selectedIcon: Icon(Icons.assignment_rounded),
+        label: 'المهام',
+      ));
+
+      if ((user.isManager || user.can('view_map')) && ui.managerShowMap) {
+        titles.add('خريطة تتبع الفنيين');
+        pages.add(TrackingMapScreen(api: widget.api, currentUser: user));
+        destinations.add(const NavigationDestination(
+          icon: Icon(Icons.map_outlined),
+          selectedIcon: Icon(Icons.map_rounded),
+          label: 'الخريطة',
+        ));
+      }
+
+      if (ui.managerShowAttendance) {
+        titles.add('الحضور بالزون والإجازات');
+        pages.add(AttendanceScreen(api: widget.api, currentUser: user, uiSettings: ui));
+        destinations.add(const NavigationDestination(
           icon: Icon(Icons.my_location_rounded),
           selectedIcon: Icon(Icons.my_location_rounded),
           label: 'الحضور',
-        ),
-        const NavigationDestination(
-          icon: Icon(Icons.apps_outlined),
-          selectedIcon: Icon(Icons.apps_rounded),
-          label: 'المزيد',
-        ),
-      ];
-    } else {
-      // Focused employee/technician workspace: ONLY their tasks, their attendance & times, and their account
-      titles = [
-        'مهامي اليومية',
-        'حضوري وأوقات عملي',
-        'حسابي وخدماتي',
-      ];
-      pages = [
-        TicketsScreen(api: widget.api, currentUser: user, mineOnly: true),
-        AttendanceScreen(api: widget.api, currentUser: user),
+        ));
+      }
+
+      titles.add('الإدارة والأقسام والمزيد');
+      pages.add(
         MoreScreen(
           api: widget.api,
           currentUser: user,
+          uiSettings: ui,
+          onUiSettingsChanged: widget.onUiSettingsChanged,
           onUnreadChanged: _updateUnread,
           onLogout: widget.onLogout,
         ),
-      ];
-      destinations = const [
-        NavigationDestination(
+      );
+      destinations.add(const NavigationDestination(
+        icon: Icon(Icons.apps_outlined),
+        selectedIcon: Icon(Icons.apps_rounded),
+        label: 'المزيد',
+      ));
+    } else {
+      if (ui.techShowTasks) {
+        titles.add('مهامي اليومية');
+        pages.add(TicketsScreen(api: widget.api, currentUser: user, mineOnly: true));
+        destinations.add(const NavigationDestination(
           icon: Icon(Icons.assignment_ind_outlined),
           selectedIcon: Icon(Icons.assignment_ind_rounded),
           label: 'مهامي',
-        ),
-        NavigationDestination(
+        ));
+      }
+
+      if (ui.techShowAttendance) {
+        titles.add('حضوري وأوقات عملي');
+        pages.add(AttendanceScreen(api: widget.api, currentUser: user, uiSettings: ui));
+        destinations.add(const NavigationDestination(
           icon: Icon(Icons.access_time_rounded),
           selectedIcon: Icon(Icons.access_time_filled_rounded),
           label: 'حضوري',
+        ));
+      }
+
+      titles.add('حسابي وخدماتي');
+      pages.add(
+        MoreScreen(
+          api: widget.api,
+          currentUser: user,
+          uiSettings: ui,
+          onUiSettingsChanged: widget.onUiSettingsChanged,
+          onUnreadChanged: _updateUnread,
+          onLogout: widget.onLogout,
         ),
-        NavigationDestination(
-          icon: Icon(Icons.person_outline_rounded),
-          selectedIcon: Icon(Icons.person_rounded),
-          label: 'حسابي',
-        ),
-      ];
+      );
+      destinations.add(const NavigationDestination(
+        icon: Icon(Icons.person_outline_rounded),
+        selectedIcon: Icon(Icons.person_rounded),
+        label: 'حسابي',
+      ));
     }
 
     final safeIndex = _index.clamp(0, pages.length - 1);
@@ -169,11 +187,13 @@ class _HomeShellState extends State<HomeShell> {
         ],
       ),
       body: IndexedStack(index: safeIndex, children: pages),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: safeIndex,
-        onDestinationSelected: (i) => setState(() => _index = i),
-        destinations: destinations,
-      ),
+      bottomNavigationBar: destinations.length >= 2
+          ? NavigationBar(
+              selectedIndex: safeIndex,
+              onDestinationSelected: (i) => setState(() => _index = i),
+              destinations: destinations,
+            )
+          : null,
     );
   }
 }

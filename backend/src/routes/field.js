@@ -1,8 +1,19 @@
-import { requireAuth, requirePermission } from '../middleware/auth.js';
+import { requireAuth, requirePermission, requireRoles } from '../middleware/auth.js';
 import { haversineKm } from '../utils/geo.js';
-import { sendJson } from '../utils/http.js';
+import { readJsonBody, sendJson } from '../utils/http.js';
+import { loadUiSettings, saveUiSettings } from '../utils/ui_settings.js';
 
 export function registerFieldRoutes(router) {
+  router.get('/api/settings/ui', requireAuth, (ctx) => {
+    sendJson(ctx.res, 200, { settings: loadUiSettings(ctx.db) });
+  });
+
+  router.put('/api/settings/ui', requireAuth, requireRoles('admin'), async (ctx) => {
+    const body = await readJsonBody(ctx.req);
+    const updated = saveUiSettings(ctx.db, body.settings || body);
+    sendJson(ctx.res, 200, { settings: updated, message: 'تم حفظ إعدادات واجهة البرنامج بنجاح' });
+  });
+
   router.get('/api/map/overview', requireAuth, (ctx) => {
     const maxKm = Number(ctx.query.radius_km || 3);
 

@@ -27,14 +27,27 @@ class MasarApp extends StatefulWidget {
 class _MasarAppState extends State<MasarApp> {
   late final MasarApiClient _api = widget.apiClient ?? MasarApiClient();
   Employee? _currentUser;
+  UiSettings _uiSettings = const UiSettings();
 
-  void _handleLogin(Employee user) {
+  Future<void> _handleLogin(Employee user) async {
     setState(() => _currentUser = user);
+    try {
+      final settings = await _api.getUiSettings();
+      if (!mounted) return;
+      setState(() => _uiSettings = settings);
+    } catch (_) {}
   }
 
   void _handleLogout() {
     _api.setToken(null);
-    setState(() => _currentUser = null);
+    setState(() {
+      _currentUser = null;
+      _uiSettings = const UiSettings();
+    });
+  }
+
+  void _handleUiSettingsChanged(UiSettings next) {
+    setState(() => _uiSettings = next);
   }
 
   @override
@@ -51,11 +64,13 @@ class _MasarAppState extends State<MasarApp> {
           : LocationGuard(
               api: _api,
               currentUser: _currentUser!,
-              enabled: widget.enforceLocation,
+              enabled: widget.enforceLocation && _uiSettings.enforceGps,
               onLogout: _handleLogout,
               child: HomeShell(
                 api: _api,
                 currentUser: _currentUser!,
+                uiSettings: _uiSettings,
+                onUiSettingsChanged: _handleUiSettingsChanged,
                 onLogout: _handleLogout,
               ),
             ),

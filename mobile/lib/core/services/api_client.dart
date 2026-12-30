@@ -154,6 +154,18 @@ class MasarApiClient {
     return Employee.fromJson(data['employee'] as Map<String, dynamic>);
   }
 
+  Future<UiSettings> getUiSettings() async {
+    if (_demo != null) return _demo!.getUiSettings();
+    final data = await _request('GET', '/api/settings/ui');
+    return UiSettings.fromJson((data['settings'] as Map<String, dynamic>?) ?? {});
+  }
+
+  Future<UiSettings> saveUiSettings(Map<String, bool> settings) async {
+    if (_demo != null) return _demo!.saveUiSettings(settings);
+    final data = await _request('PUT', '/api/settings/ui', body: {'settings': settings});
+    return UiSettings.fromJson((data['settings'] as Map<String, dynamic>?) ?? {});
+  }
+
   Future<void> updateEmployeeLocation(int employeeId, double lat, double lng) async {
     if (_demo != null) {
       _demo!.updateEmployeeLocation(employeeId, lat, lng);
