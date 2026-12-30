@@ -73,4 +73,34 @@ void main() {
     expect(find.text('إدارة صلاحيات الموظفين'), findsNothing);
     expect(find.text('دليل الموظفين'), findsNothing);
   });
+
+  testWidgets('Accountant inherits department attendance home screen and sees all users attendance', (WidgetTester tester) async {
+    await tester.pumpWidget(const MasarApp(enforceLocation: false));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('محاسب'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('محاسب'));
+    await tester.pump();
+
+    await tester.ensureVisible(find.text('تجربة سريعة بدون خادم (بيانات تجريبية)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('تجربة سريعة بدون خادم (بيانات تجريبية)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('حضور وانصراف جميع المستخدمين'), findsOneWidget);
+    expect(find.text('تسجيل الحضور داخل الزون'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('سجل حضور الفريق اليوم'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('سجل حضور الفريق اليوم'), findsOneWidget);
+
+    await tester.tap(find.text('حسابي'));
+    await tester.pumpAndSettle();
+    expect(find.text('إعدادات واجهة البرنامج'), findsNothing);
+    expect(find.text('إدارة صلاحيات الموظفين'), findsNothing);
+  });
 }

@@ -275,7 +275,10 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final showLeaves = widget.currentUser.isManager || widget.uiSettings.techShowLeaves;
+    final canViewAll = widget.currentUser.isManager || widget.currentUser.can('view_all_attendance');
+    final showLeaves = canViewAll
+        ? widget.currentUser.departmentSettings.showLeaves
+        : (widget.uiSettings.techShowLeaves && widget.currentUser.departmentSettings.showLeaves);
     if (!showLeaves) {
       return _loading && _records.isEmpty && _myHistory.isEmpty
           ? const Center(child: CircularProgressIndicator())
@@ -477,7 +480,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                     ),
                   )),
           ],
-          if (widget.currentUser.isManager) ...[
+          if (widget.currentUser.isManager || widget.currentUser.can('view_all_attendance')) ...[
             const SizedBox(height: 14),
             Row(
               children: [

@@ -29,8 +29,8 @@ class MasarDemoBackend {
   int _nextReportId = 2;
   int _nextRejId = 2;
   int _nextSubtaskId = 3;
-  int _nextEmpId = 7;
-  int _nextDeptId = 5;
+  int _nextEmpId = 8;
+  int _nextDeptId = 6;
   int _nextReqId = 3;
   int _nextLeaveId = 3;
   int _nextNotifId = 4;
@@ -39,6 +39,7 @@ class MasarDemoBackend {
     if (role == 'admin') {
       return {
         'manage_geofence': true,
+        'view_all_attendance': true,
         'view_map': true,
         'manage_tasks': true,
         'accept_reject_tasks': true,
@@ -53,6 +54,7 @@ class MasarDemoBackend {
     if (role == 'supervisor') {
       return {
         'manage_geofence': false,
+        'view_all_attendance': true,
         'view_map': true,
         'manage_tasks': true,
         'accept_reject_tasks': true,
@@ -66,6 +68,7 @@ class MasarDemoBackend {
     }
     return {
       'manage_geofence': false,
+      'view_all_attendance': false,
       'view_map': false,
       'manage_tasks': false,
       'accept_reject_tasks': true,
@@ -76,6 +79,18 @@ class MasarDemoBackend {
       'manage_employees': false,
       'manage_permissions': false,
     };
+  }
+
+  static Map<String, bool> _mergeDeptPermissions(Map<String, bool> base, DepartmentSettings s) {
+    final next = Map<String, bool>.from(base);
+    if (s.viewAllAttendance) next['view_all_attendance'] = true;
+    if (s.viewMap) next['view_map'] = true;
+    if (s.manageTasks) next['manage_tasks'] = true;
+    if (s.viewEvaluations) next['view_evaluations'] = true;
+    if (s.manageInternalRequests) next['manage_internal_requests'] = true;
+    if (s.approveLeaves) next['approve_leaves'] = true;
+    if (s.manageEmployees) next['manage_employees'] = true;
+    return next;
   }
 
   void _seed() {
@@ -96,6 +111,7 @@ class MasarDemoBackend {
 
     _permDefs = const [
       PermissionDefinition(key: 'manage_geofence', label: 'إدارة نطاق الحضور (الزون)', group: 'الحضور'),
+      PermissionDefinition(key: 'view_all_attendance', label: 'الاطلاع على حضور وانصراف جميع المستخدمين', group: 'الحضور'),
       PermissionDefinition(key: 'view_map', label: 'متابعة خريطة تحركات الفنيين', group: 'الميدان'),
       PermissionDefinition(key: 'manage_tasks', label: 'إنشاء وتحويل المهام وإسناد المساعدين', group: 'المهام'),
       PermissionDefinition(key: 'accept_reject_tasks', label: 'قبول/رفض المهام وتحديث الحالة والتقارير', group: 'المهام'),
@@ -147,6 +163,21 @@ class MasarDemoBackend {
         employeeCount: 1,
         openTickets: 0,
         incomingRequests: 0,
+      ),
+      Department(
+        id: 5,
+        name: 'المحاسبة والمالية',
+        description: 'مراجعة حضور وانصراف الموظفين والرواتب والتقارير المالية',
+        managerId: 7,
+        managerName: 'محمود الشافعي',
+        employeeCount: 1,
+        openTickets: 0,
+        incomingRequests: 0,
+        settings: DepartmentSettings(
+          homeScreen: 'attendance',
+          viewAllAttendance: true,
+          showLeaves: true,
+        ),
       ),
     ];
 
@@ -278,6 +309,35 @@ class MasarDemoBackend {
         currentLat: 30.0398,
         currentLng: 31.2290,
         permissions: _defaultsForRole('agent'),
+      ),
+      Employee(
+        id: 7,
+        employeeCode: 'MSR-107',
+        fullName: 'محمود الشافعي',
+        email: 'accountant@masar.local',
+        phone: '+20 100 111 2207',
+        role: 'agent',
+        jobTitle: 'محاسب مالي ورواتب',
+        departmentId: 5,
+        departmentName: 'المحاسبة والمالية',
+        shiftId: 1,
+        shiftName: 'الوردية الصباحية',
+        shiftStartTime: '08:30',
+        shiftEndTime: '16:30',
+        status: 'active',
+        avatarColor: '#0F766E',
+        currentLat: 30.0442,
+        currentLng: 31.2355,
+        permissions: _mergeDeptPermissions(
+          _defaultsForRole('agent'),
+          const DepartmentSettings(homeScreen: 'attendance', viewAllAttendance: true, showLeaves: true),
+        ),
+        departmentHomeScreen: 'attendance',
+        departmentSettings: const DepartmentSettings(
+          homeScreen: 'attendance',
+          viewAllAttendance: true,
+          showLeaves: true,
+        ),
       ),
     ];
 
@@ -835,8 +895,38 @@ class MasarDemoBackend {
       employeeCount: old.employeeCount,
       openTickets: old.openTickets,
       incomingRequests: old.incomingRequests,
+      settings: old.settings,
     );
     _departments = List<Department>.from(_departments)..[idx] = updated;
+    return updated;
+  }
+
+  Department saveDepartmentSettings(int deptId, DepartmentSettings settings) {
+    final idx = _departments.indexWhere((d) => d.id == deptId);
+    final old = _departments[idx];
+    final updated = Department(
+      id: old.id,
+      name: old.name,
+      description: old.description,
+      managerId: old.managerId,
+      managerName: old.managerName,
+      employeeCount: old.employeeCount,
+      openTickets: old.openTickets,
+      incomingRequests: old.incomingRequests,
+      settings: settings,
+    );
+    _departments = List<Department>.from(_departments)..[idx] = updated;
+    _employees = _employees.map((e) {
+      if (e.departmentId != deptId) return e;
+      final mergedPerms = _mergeDeptPermissions(_defaultsForRole(e.role), settings);
+      final nextEmp = e.copyWith(
+        permissions: mergedPerms,
+        departmentHomeScreen: settings.homeScreen,
+        departmentSettings: settings,
+      );
+      if (currentUser?.id == e.id) currentUser = nextEmp;
+      return nextEmp;
+    }).toList();
     return updated;
   }
 
@@ -856,6 +946,7 @@ class MasarDemoBackend {
     final dept = _departments.where((d) => d.id == p['department_id']).firstOrNull;
     final shift = _shifts.where((s) => s.id == p['shift_id']).firstOrNull;
     final role = (p['role'] ?? 'agent') as String;
+    final deptSettings = dept?.settings ?? const DepartmentSettings();
     final emp = Employee(
       id: id,
       employeeCode: 'MSR-${100 + id}',
@@ -874,7 +965,9 @@ class MasarDemoBackend {
       avatarColor: '#0284C7',
       currentLat: _zone.lat + 0.004,
       currentLng: _zone.lng + 0.004,
-      permissions: _defaultsForRole(role),
+      permissions: _mergeDeptPermissions(_defaultsForRole(role), deptSettings),
+      departmentHomeScreen: deptSettings.homeScreen,
+      departmentSettings: deptSettings,
     );
     _employees = [..._employees, emp];
     return emp;
@@ -885,17 +978,19 @@ class MasarDemoBackend {
     final old = _employees[idx];
     final dept = p.containsKey('department_id')
         ? _departments.where((d) => d.id == p['department_id']).firstOrNull
-        : null;
+        : _departments.where((d) => d.id == old.departmentId).firstOrNull;
     final shift = p.containsKey('shift_id')
         ? _shifts.where((s) => s.id == p['shift_id']).firstOrNull
         : null;
+    final nextRole = (p['role'] ?? old.role) as String;
+    final deptSettings = dept?.settings ?? const DepartmentSettings();
     final updated = Employee(
       id: old.id,
       employeeCode: old.employeeCode,
       fullName: (p['full_name'] ?? old.fullName) as String,
       email: (p['email'] ?? old.email) as String,
       phone: (p['phone'] ?? old.phone) as String,
-      role: (p['role'] ?? old.role) as String,
+      role: nextRole,
       jobTitle: (p['job_title'] ?? old.jobTitle) as String,
       departmentId: p.containsKey('department_id') ? dept?.id : old.departmentId,
       departmentName: p.containsKey('department_id') ? dept?.name : old.departmentName,
@@ -908,7 +1003,11 @@ class MasarDemoBackend {
       activeTickets: old.activeTickets,
       currentLat: old.currentLat,
       currentLng: old.currentLng,
-      permissions: old.permissions,
+      permissions: p.containsKey('department_id')
+          ? _mergeDeptPermissions(_defaultsForRole(nextRole), deptSettings)
+          : old.permissions,
+      departmentHomeScreen: deptSettings.homeScreen,
+      departmentSettings: deptSettings,
     );
     _employees[idx] = updated;
     if (currentUser?.id == id) currentUser = updated;
@@ -1272,9 +1371,9 @@ class MasarDemoBackend {
     final today = DateTime.now().toIso8601String().substring(0, 10);
     final myToday = _attendance.where((a) => a['employee_id'] == u.id && a['work_date'] == today).firstOrNull;
     final myHistory = _attendance.where((a) => a['employee_id'] == u.id).toList();
-    final visibleRecords = u.role == 'agent'
-        ? myHistory
-        : _attendance.where((a) => a['work_date'] == today).toList();
+    final visibleRecords = u.can('view_all_attendance')
+        ? _attendance.where((a) => a['work_date'] == today).toList()
+        : myHistory;
     return {
       'date': today,
       'zone': {

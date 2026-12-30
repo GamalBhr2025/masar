@@ -256,6 +256,11 @@ class _LoginScreenState extends State<LoginScreen> {
                           label: const Text('فني دعم'),
                           onPressed: () => _fillDemo('agent@masar.local'),
                         ),
+                        ActionChip(
+                          avatar: const Icon(Icons.account_balance_wallet_outlined, size: 18),
+                          label: const Text('محاسب'),
+                          onPressed: () => _fillDemo('accountant@masar.local'),
+                        ),
                       ],
                     ),
                   ],

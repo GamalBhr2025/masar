@@ -198,6 +198,12 @@ class MasarApiClient {
     return Department.fromJson(data['department'] as Map<String, dynamic>);
   }
 
+  Future<Department> saveDepartmentSettings(int deptId, DepartmentSettings settings) async {
+    if (_demo != null) return _demo!.saveDepartmentSettings(deptId, settings);
+    final data = await _request('PUT', '/api/departments/$deptId/settings', body: {'settings': settings.toMap()});
+    return Department.fromJson(data['department'] as Map<String, dynamic>);
+  }
+
   Future<List<Shift>> getShifts() async {
     if (_demo != null) return _demo!.getShifts();
     final data = await _request('GET', '/api/shifts');

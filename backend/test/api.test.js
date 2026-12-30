@@ -214,7 +214,7 @@ test('internal department requests and transfer between departments', async () =
 test('per-employee permission toggle grants view_map dynamically', async () => {
   const defs = await api('/api/permissions/definitions', { token: adminToken });
   assert.equal(defs.status, 200);
-  assert.equal(defs.data.permissions.length, 10);
+  assert.equal(defs.data.permissions.length, 11);
 
   const updated = await api('/api/employees/3/permissions', {
     method: 'PUT',
@@ -320,4 +320,36 @@ test('admin can update UI settings dashboard config, agent is forbidden', async 
   assert.equal(saved.data.settings.show_dashboard_workload, false);
   assert.equal(saved.data.settings.tech_show_leaves, false);
   assert.equal(saved.data.settings.tech_show_requests, true);
+});
+
+test('accountant inherits view_all_attendance and attendance home_screen from department settings', async () => {
+  const accLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'accountant@masar.local', password: 'Masar@2026' },
+  });
+  assert.equal(accLogin.status, 200);
+  assert.equal(accLogin.data.user.department_home_screen, 'attendance');
+  assert.equal(accLogin.data.user.permissions.view_all_attendance, true);
+  assert.equal(accLogin.data.user.permissions.manage_tasks, false);
+
+  const accToken = accLogin.data.token;
+  const attRes = await api('/api/attendance', { token: accToken });
+  assert.equal(attRes.status, 200);
+  // Sees ALL employees' attendance records today, not just their own!
+  assert.ok(attRes.data.records.length >= 4);
+
+  // Admin can update department settings directly
+  const deptUpdate = await api('/api/departments/5/settings', {
+    method: 'PUT',
+    token: adminToken,
+    body: {
+      settings: {
+        home_screen: 'attendance',
+        view_all_attendance: true,
+        approve_leaves: true,
+      },
+    },
+  });
+  assert.equal(deptUpdate.status, 200);
+  assert.equal(deptUpdate.data.department.settings.approve_leaves, true);
 });

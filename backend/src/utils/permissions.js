@@ -1,5 +1,6 @@
 export const PERMISSION_DEFINITIONS = [
   { key: 'manage_geofence', label: 'إدارة نطاق الحضور (الزون)', group: 'الحضور' },
+  { key: 'view_all_attendance', label: 'الاطلاع على حضور وانصراف جميع المستخدمين', group: 'الحضور' },
   { key: 'view_map', label: 'متابعة خريطة تحركات الفنيين', group: 'الميدان' },
   { key: 'manage_tasks', label: 'إنشاء وتحويل المهام وإسناد المساعدين', group: 'المهام' },
   { key: 'accept_reject_tasks', label: 'قبول/رفض المهام وتحديث الحالة والتقارير', group: 'المهام' },
@@ -20,6 +21,7 @@ export function defaultPermissionsForRole(role) {
   if (role === 'supervisor') {
     return {
       manage_geofence: false,
+      view_all_attendance: true,
       view_map: true,
       manage_tasks: true,
       accept_reject_tasks: true,
@@ -33,6 +35,7 @@ export function defaultPermissionsForRole(role) {
   }
   return {
     manage_geofence: false,
+    view_all_attendance: false,
     view_map: false,
     manage_tasks: false,
     accept_reject_tasks: true,

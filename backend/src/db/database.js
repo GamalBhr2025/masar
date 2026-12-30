@@ -50,6 +50,7 @@ export function migrate(db) {
       name TEXT NOT NULL UNIQUE,
       description TEXT DEFAULT '',
       manager_id INTEGER,
+      settings_json TEXT DEFAULT '{}',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -219,6 +220,7 @@ export function migrate(db) {
 
   // Safe column upgrades for pre-existing v1 SQLite databases
   ensureColumn(db, 'departments', 'manager_id', 'INTEGER');
+  ensureColumn(db, 'departments', 'settings_json', "TEXT DEFAULT '{}'");
   ensureColumn(db, 'employees', 'current_lat', 'REAL');
   ensureColumn(db, 'employees', 'current_lng', 'REAL');
   ensureColumn(db, 'employees', 'location_updated_at', 'TEXT');

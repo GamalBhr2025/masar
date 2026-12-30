@@ -1,4 +1,4 @@
-import { requireAuth, requirePermission, sanitizeEmployee } from '../middleware/auth.js';
+import { parseDepartmentSettings, requireAuth, requirePermission, requireRoles, sanitizeEmployee } from '../middleware/auth.js';
 import { hashPassword } from '../utils/crypto.js';
 import { isValidCoord } from '../utils/geo.js';
 import { HttpError, nowIso, readJsonBody, requireFields, sendJson } from '../utils/http.js';
@@ -28,20 +28,23 @@ export function registerEmployeeRoutes(router) {
         LEFT JOIN employees m ON m.id = d.manager_id
         ORDER BY d.id ASC
       `)
-      .all();
+      .all()
+      .map((d) => ({ ...d, settings: parseDepartmentSettings(d.settings_json) }));
     sendJson(ctx.res, 200, { departments });
   });
 
   router.post('/api/departments', requireAuth, requirePermission('manage_departments'), async (ctx) => {
     const body = await readJsonBody(ctx.req);
     requireFields(body, ['name']);
+    const settingsJson = JSON.stringify(parseDepartmentSettings(body.settings));
     try {
       const info = ctx.db
-        .prepare('INSERT INTO departments (name, description, manager_id) VALUES (?, ?, ?)')
+        .prepare('INSERT INTO departments (name, description, manager_id, settings_json) VALUES (?, ?, ?, ?)')
         .run(
           String(body.name).trim(),
           String(body.description || '').trim(),
-          body.manager_id ? Number(body.manager_id) : null
+          body.manager_id ? Number(body.manager_id) : null,
+          settingsJson
         );
       const department = ctx.db
         .prepare(`
@@ -51,7 +54,9 @@ export function registerEmployeeRoutes(router) {
           WHERE d.id = ?
         `)
         .get(Number(info.lastInsertRowid));
-      sendJson(ctx.res, 201, { department });
+      sendJson(ctx.res, 201, {
+        department: { ...department, settings: parseDepartmentSettings(department.settings_json) },
+      });
     } catch (err) {
       if (String(err.message).includes('UNIQUE')) {
         throw new HttpError(409, 'اسم القسم موجود مسبقاً');
@@ -80,6 +85,10 @@ export function registerEmployeeRoutes(router) {
       updates.push('manager_id = ?');
       params.push(body.manager_id ? Number(body.manager_id) : null);
     }
+    if (body.settings !== undefined) {
+      updates.push('settings_json = ?');
+      params.push(JSON.stringify(parseDepartmentSettings(body.settings)));
+    }
     if (!updates.length) throw new HttpError(400, 'لا توجد بيانات للتحديث');
 
     params.push(id);
@@ -93,7 +102,34 @@ export function registerEmployeeRoutes(router) {
         WHERE d.id = ?
       `)
       .get(id);
-    sendJson(ctx.res, 200, { department: updated });
+    sendJson(ctx.res, 200, {
+      department: { ...updated, settings: parseDepartmentSettings(updated.settings_json) },
+    });
+  });
+
+  router.put('/api/departments/:id/settings', requireAuth, requireRoles('admin'), async (ctx) => {
+    const id = Number(ctx.params.id);
+    const existing = ctx.db.prepare('SELECT * FROM departments WHERE id = ?').get(id);
+    if (!existing) throw new HttpError(404, 'القسم غير موجود');
+
+    const body = await readJsonBody(ctx.req);
+    const nextSettings = parseDepartmentSettings(body.settings || body);
+    ctx.db
+      .prepare('UPDATE departments SET settings_json = ? WHERE id = ?')
+      .run(JSON.stringify(nextSettings), id);
+
+    const updated = ctx.db
+      .prepare(`
+        SELECT d.*, m.full_name AS manager_name
+        FROM departments d
+        LEFT JOIN employees m ON m.id = d.manager_id
+        WHERE d.id = ?
+      `)
+      .get(id);
+    sendJson(ctx.res, 200, {
+      department: { ...updated, settings: nextSettings },
+      message: 'تم حفظ إعدادات القسم وتطبيقها على جميع موظفيه بنجاح',
+    });
   });
 
   router.get('/api/shifts', requireAuth, (ctx) => {

@@ -62,6 +62,80 @@ class PermissionDefinition {
       );
 }
 
+class DepartmentSettings {
+  final String homeScreen;
+  final bool viewAllAttendance;
+  final bool viewMap;
+  final bool manageTasks;
+  final bool viewEvaluations;
+  final bool manageInternalRequests;
+  final bool approveLeaves;
+  final bool manageEmployees;
+  final bool showLeaves;
+
+  const DepartmentSettings({
+    this.homeScreen = 'default',
+    this.viewAllAttendance = false,
+    this.viewMap = false,
+    this.manageTasks = false,
+    this.viewEvaluations = false,
+    this.manageInternalRequests = false,
+    this.approveLeaves = false,
+    this.manageEmployees = false,
+    this.showLeaves = true,
+  });
+
+  factory DepartmentSettings.fromJson(Map<String, dynamic>? j) {
+    if (j == null) return const DepartmentSettings();
+    return DepartmentSettings(
+      homeScreen: (j['home_screen'] ?? 'default') as String,
+      viewAllAttendance: j['view_all_attendance'] == true,
+      viewMap: j['view_map'] == true,
+      manageTasks: j['manage_tasks'] == true,
+      viewEvaluations: j['view_evaluations'] == true,
+      manageInternalRequests: j['manage_internal_requests'] == true,
+      approveLeaves: j['approve_leaves'] == true,
+      manageEmployees: j['manage_employees'] == true,
+      showLeaves: j['show_leaves'] is bool ? j['show_leaves'] as bool : true,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'home_screen': homeScreen,
+        'view_all_attendance': viewAllAttendance,
+        'view_map': viewMap,
+        'manage_tasks': manageTasks,
+        'view_evaluations': viewEvaluations,
+        'manage_internal_requests': manageInternalRequests,
+        'approve_leaves': approveLeaves,
+        'manage_employees': manageEmployees,
+        'show_leaves': showLeaves,
+      };
+
+  DepartmentSettings copyWith({
+    String? homeScreen,
+    bool? viewAllAttendance,
+    bool? viewMap,
+    bool? manageTasks,
+    bool? viewEvaluations,
+    bool? manageInternalRequests,
+    bool? approveLeaves,
+    bool? manageEmployees,
+    bool? showLeaves,
+  }) =>
+      DepartmentSettings(
+        homeScreen: homeScreen ?? this.homeScreen,
+        viewAllAttendance: viewAllAttendance ?? this.viewAllAttendance,
+        viewMap: viewMap ?? this.viewMap,
+        manageTasks: manageTasks ?? this.manageTasks,
+        viewEvaluations: viewEvaluations ?? this.viewEvaluations,
+        manageInternalRequests: manageInternalRequests ?? this.manageInternalRequests,
+        approveLeaves: approveLeaves ?? this.approveLeaves,
+        manageEmployees: manageEmployees ?? this.manageEmployees,
+        showLeaves: showLeaves ?? this.showLeaves,
+      );
+}
+
 class Department {
   final int id;
   final String name;
@@ -71,6 +145,7 @@ class Department {
   final int employeeCount;
   final int openTickets;
   final int incomingRequests;
+  final DepartmentSettings settings;
 
   const Department({
     required this.id,
@@ -81,6 +156,7 @@ class Department {
     this.employeeCount = 0,
     this.openTickets = 0,
     this.incomingRequests = 0,
+    this.settings = const DepartmentSettings(),
   });
 
   factory Department.fromJson(Map<String, dynamic> j) => Department(
@@ -92,6 +168,7 @@ class Department {
         employeeCount: (j['employee_count'] ?? 0) as int,
         openTickets: (j['open_tickets'] ?? 0) as int,
         incomingRequests: (j['incoming_requests'] ?? 0) as int,
+        settings: DepartmentSettings.fromJson(j['settings'] as Map<String, dynamic>?),
       );
 }
 
@@ -136,6 +213,8 @@ class Employee {
   final double? currentLat;
   final double? currentLng;
   final Map<String, bool> permissions;
+  final String departmentHomeScreen;
+  final DepartmentSettings departmentSettings;
 
   const Employee({
     required this.id,
@@ -157,6 +236,8 @@ class Employee {
     this.currentLat,
     this.currentLng,
     this.permissions = const {},
+    this.departmentHomeScreen = 'default',
+    this.departmentSettings = const DepartmentSettings(),
   });
 
   bool get isManager => role == 'admin' || role == 'supervisor';
@@ -166,7 +247,14 @@ class Employee {
     return permissions[permKey] ?? false;
   }
 
-  Employee copyWith({Map<String, bool>? permissions, double? currentLat, double? currentLng}) => Employee(
+  Employee copyWith({
+    Map<String, bool>? permissions,
+    double? currentLat,
+    double? currentLng,
+    String? departmentHomeScreen,
+    DepartmentSettings? departmentSettings,
+  }) =>
+      Employee(
         id: id,
         employeeCode: employeeCode,
         fullName: fullName,
@@ -186,6 +274,8 @@ class Employee {
         currentLat: currentLat ?? this.currentLat,
         currentLng: currentLng ?? this.currentLng,
         permissions: permissions ?? this.permissions,
+        departmentHomeScreen: departmentHomeScreen ?? this.departmentHomeScreen,
+        departmentSettings: departmentSettings ?? this.departmentSettings,
       );
 
   factory Employee.fromJson(Map<String, dynamic> j) {
@@ -194,6 +284,7 @@ class Employee {
     rawPerms?.forEach((k, v) {
       if (v is bool) perms[k] = v;
     });
+    final deptSettings = DepartmentSettings.fromJson(j['department_settings'] as Map<String, dynamic>?);
     return Employee(
       id: j['id'] as int,
       employeeCode: (j['employee_code'] ?? '') as String,
@@ -214,6 +305,8 @@ class Employee {
       currentLat: (j['current_lat'] as num?)?.toDouble(),
       currentLng: (j['current_lng'] as num?)?.toDouble(),
       permissions: perms,
+      departmentHomeScreen: (j['department_home_screen'] ?? deptSettings.homeScreen) as String,
+      departmentSettings: deptSettings,
     );
   }
 }

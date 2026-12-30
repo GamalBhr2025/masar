@@ -21,12 +21,29 @@ export function seedDatabase(db) {
     new Date().toISOString()
   );
 
-  const insertDept = db.prepare('INSERT INTO departments (name, description) VALUES (?, ?)');
+  const insertDept = db.prepare('INSERT INTO departments (name, description, settings_json) VALUES (?, ?, ?)');
   const deptIds = {
-    support: Number(insertDept.run('الدعم الفني والصيانة', 'استقبال وحل بلاغات العملاء والصيانة الميدانية').lastInsertRowid),
-    infra: Number(insertDept.run('الشبكات والبنية التحتية', 'إدارة الخوادم والشبكات والأمن السيبراني').lastInsertRowid),
-    procurement: Number(insertDept.run('المشتريات والمخازن', 'توفير قطع الغيار والمعدات وإدارة المخزون').lastInsertRowid),
-    mgmt: Number(insertDept.run('الإدارة والتشغيل', 'الإشراف العام وإدارة الموارد البشرية').lastInsertRowid),
+    support: Number(insertDept.run('الدعم الفني والصيانة', 'استقبال وحل بلاغات العملاء والصيانة الميدانية', '{}').lastInsertRowid),
+    infra: Number(insertDept.run('الشبكات والبنية التحتية', 'إدارة الخوادم والشبكات والأمن السيبراني', '{}').lastInsertRowid),
+    procurement: Number(insertDept.run('المشتريات والمخازن', 'توفير قطع الغيار والمعدات وإدارة المخزون', '{}').lastInsertRowid),
+    mgmt: Number(insertDept.run('الإدارة والتشغيل', 'الإشراف العام وإدارة الموارد البشرية', '{}').lastInsertRowid),
+    accounting: Number(
+      insertDept.run(
+        'المحاسبة والمالية',
+        'متابعة الحضور والانصراف والرواتب لجميع الموظفين',
+        JSON.stringify({
+          home_screen: 'attendance',
+          view_all_attendance: true,
+          view_map: false,
+          manage_tasks: false,
+          view_evaluations: false,
+          manage_internal_requests: true,
+          approve_leaves: false,
+          manage_employees: false,
+          show_leaves: true,
+        })
+      ).lastInsertRowid
+    ),
   };
 
   const insertShift = db.prepare(
@@ -91,6 +108,13 @@ export function seedDatabase(db) {
         30.0398, 31.2290, nowIso, JSON.stringify(defaultPermissionsForRole('agent'))
       ).lastInsertRowid
     ),
+    accountant: Number(
+      insertEmp.run(
+        'MSR-107', 'محمود الشافعي', 'accountant@masar.local', '+20 100 111 2207', defaultPassHash,
+        'agent', 'محاسب مالي ورواتب', deptIds.accounting, shiftIds.morning, 'active', '#0E7490',
+        30.0443, 31.2355, nowIso, JSON.stringify(defaultPermissionsForRole('agent'))
+      ).lastInsertRowid
+    ),
   };
 
   // Set managers for each department
@@ -98,6 +122,7 @@ export function seedDatabase(db) {
   db.prepare('UPDATE departments SET manager_id = ? WHERE id = ?').run(empIds.supervisor, deptIds.support);
   db.prepare('UPDATE departments SET manager_id = ? WHERE id = ?').run(empIds.agent3, deptIds.infra);
   db.prepare('UPDATE departments SET manager_id = ? WHERE id = ?').run(empIds.agent2, deptIds.procurement);
+  db.prepare('UPDATE departments SET manager_id = ? WHERE id = ?').run(empIds.accountant, deptIds.accounting);
 
   const now = Date.now();
   const minsAgo = (m) => new Date(now - m * 60_000);

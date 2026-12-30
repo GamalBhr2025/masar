@@ -2,6 +2,7 @@ import { createNotification } from '../db/database.js';
 import { requireAuth, requirePermission } from '../middleware/auth.js';
 import { haversineMeters, isValidCoord } from '../utils/geo.js';
 import { HttpError, nowIso, readJsonBody, requireFields, sendJson, todayIsoDate } from '../utils/http.js';
+import { hasPermission } from '../utils/permissions.js';
 
 export function registerAttendanceRoutes(router) {
   router.get('/api/geofence', requireAuth, (ctx) => {
@@ -50,7 +51,7 @@ export function registerAttendanceRoutes(router) {
 
     const params = [workDate];
     let filterSql = 'WHERE a.work_date = ?';
-    if (myOnly || ctx.user.role === 'agent') {
+    if (myOnly || !hasPermission(ctx.user, 'view_all_attendance')) {
       filterSql += ' AND a.employee_id = ?';
       params.push(ctx.user.id);
     }
@@ -119,7 +120,7 @@ export function registerAttendanceRoutes(router) {
 
   router.get('/api/employees/:id/attendance', requireAuth, (ctx) => {
     const targetId = Number(ctx.params.id);
-    if (ctx.user.id !== targetId && ctx.user.role === 'agent') {
+    if (ctx.user.id !== targetId && !hasPermission(ctx.user, 'view_all_attendance')) {
       throw new HttpError(403, 'لا يمكنك عرض سجل حضور موظف آخر');
     }
     const history = ctx.db

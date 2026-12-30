@@ -113,6 +113,41 @@ class _HomeShellState extends State<HomeShell> {
         selectedIcon: Icon(Icons.apps_rounded),
         label: 'المزيد',
       ));
+    } else if (user.departmentHomeScreen == 'attendance') {
+      titles.add('حضور وانصراف جميع المستخدمين');
+      pages.add(AttendanceScreen(api: widget.api, currentUser: user, uiSettings: ui));
+      destinations.add(const NavigationDestination(
+        icon: Icon(Icons.fact_check_outlined),
+        selectedIcon: Icon(Icons.fact_check_rounded),
+        label: 'الحضور',
+      ));
+
+      if (ui.techShowTasks) {
+        titles.add('مهامي اليومية');
+        pages.add(TicketsScreen(api: widget.api, currentUser: user, mineOnly: true));
+        destinations.add(const NavigationDestination(
+          icon: Icon(Icons.assignment_ind_outlined),
+          selectedIcon: Icon(Icons.assignment_ind_rounded),
+          label: 'مهامي',
+        ));
+      }
+
+      titles.add('حسابي وخدماتي');
+      pages.add(
+        MoreScreen(
+          api: widget.api,
+          currentUser: user,
+          uiSettings: ui,
+          onUiSettingsChanged: widget.onUiSettingsChanged,
+          onUnreadChanged: _updateUnread,
+          onLogout: widget.onLogout,
+        ),
+      );
+      destinations.add(const NavigationDestination(
+        icon: Icon(Icons.person_outline_rounded),
+        selectedIcon: Icon(Icons.person_rounded),
+        label: 'حسابي',
+      ));
     } else {
       if (ui.techShowTasks) {
         titles.add('مهامي اليومية');

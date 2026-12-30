@@ -10,7 +10,8 @@ export function registerAuthRoutes(router) {
     const email = String(body.email).trim().toLowerCase();
     const row = ctx.db
       .prepare(`
-        SELECT e.*, d.name AS department_name, s.name AS shift_name,
+        SELECT e.*, d.name AS department_name, d.settings_json AS department_settings_json,
+               s.name AS shift_name,
                s.start_time AS shift_start_time, s.end_time AS shift_end_time
         FROM employees e
         LEFT JOIN departments d ON d.id = e.department_id

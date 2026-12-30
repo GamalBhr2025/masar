@@ -77,6 +77,129 @@ class _DepartmentsScreenState extends State<DepartmentsScreen> {
     }
   }
 
+  String _homeScreenLabel(String v) {
+    switch (v) {
+      case 'attendance':
+        return 'حضور وانصراف جميع المستخدمين';
+      case 'tasks':
+        return 'المهام اليومية';
+      case 'map':
+        return 'خريطة تتبع الفنيين';
+      case 'requests':
+        return 'طلبات الأقسام';
+      default:
+        return 'الافتراضي حسب الدور';
+    }
+  }
+
+  Future<void> _editDepartmentSettings(Department d) async {
+    DepartmentSettings draft = d.settings;
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+            left: 16,
+            right: 16,
+            top: 16,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'إعدادات قسم ${d.name}',
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'تُطبق هذه الإعدادات والصلاحيات تلقائياً على جميع الموظفين المرتبطين بهذا القسم.',
+                  style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 14),
+                DropdownButtonFormField<String>(
+                  initialValue: draft.homeScreen,
+                  decoration: const InputDecoration(labelText: 'الشاشة الرئيسية للقسم'),
+                  items: ['default', 'attendance', 'tasks', 'map', 'requests']
+                      .map((v) => DropdownMenuItem(value: v, child: Text(_homeScreenLabel(v))))
+                      .toList(),
+                  onChanged: (v) => setS(() => draft = draft.copyWith(homeScreen: v ?? 'default')),
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('الاطلاع على حضور وانصراف جميع المستخدمين'),
+                  value: draft.viewAllAttendance,
+                  onChanged: (v) => setS(() => draft = draft.copyWith(viewAllAttendance: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('إظهار تبويب الإجازات والأذونات'),
+                  value: draft.showLeaves,
+                  onChanged: (v) => setS(() => draft = draft.copyWith(showLeaves: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('اعتماد ورفض طلبات الإجازة'),
+                  value: draft.approveLeaves,
+                  onChanged: (v) => setS(() => draft = draft.copyWith(approveLeaves: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('عرض خريطة تحركات الفنيين'),
+                  value: draft.viewMap,
+                  onChanged: (v) => setS(() => draft = draft.copyWith(viewMap: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('إنشاء وتحويل المهام'),
+                  value: draft.manageTasks,
+                  onChanged: (v) => setS(() => draft = draft.copyWith(manageTasks: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('عرض تقييمات الفنيين'),
+                  value: draft.viewEvaluations,
+                  onChanged: (v) => setS(() => draft = draft.copyWith(viewEvaluations: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('إدارة الطلبات الداخلية بين الأقسام'),
+                  value: draft.manageInternalRequests,
+                  onChanged: (v) => setS(() => draft = draft.copyWith(manageInternalRequests: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('إدارة بيانات الموظفين'),
+                  value: draft.manageEmployees,
+                  onChanged: (v) => setS(() => draft = draft.copyWith(manageEmployees: v)),
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: () async {
+                    await widget.api.saveDepartmentSettings(d.id, draft);
+                    if (ctx.mounted) Navigator.pop(ctx, true);
+                  },
+                  child: const Text('حفظ إعدادات القسم'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (ok == true) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تم حفظ إعدادات قسم ${d.name} وتطبيقها على موظفيه')),
+      );
+      _load();
+    }
+  }
+
   Future<void> _createDept() async {
     final nameCtrl = TextEditingController();
     final descCtrl = TextEditingController();
@@ -282,11 +405,48 @@ class _DepartmentsScreenState extends State<DepartmentsScreen> {
                                   Row(
                                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
-                                      Text('مدير القسم: ${d.managerName ?? "غير محدد"}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                                      Expanded(
+                                        child: Text(
+                                          'مدير القسم: ${d.managerName ?? "غير محدد"}',
+                                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                                        ),
+                                      ),
                                       if (widget.currentUser.can('manage_departments'))
                                         TextButton(onPressed: () => _changeManager(d), child: const Text('تغيير المدير')),
                                     ],
                                   ),
+                                  if (d.settings.homeScreen != 'default' || d.settings.viewAllAttendance) ...[
+                                    const SizedBox(height: 4),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 6,
+                                      children: [
+                                        if (d.settings.homeScreen != 'default')
+                                          StatusBadge(
+                                            label: 'الرئيسية: ${_homeScreenLabel(d.settings.homeScreen)}',
+                                            color: AppColors.secondary,
+                                            backgroundColor: AppColors.secondary.withValues(alpha: 0.12),
+                                          ),
+                                        if (d.settings.viewAllAttendance)
+                                          const StatusBadge(
+                                            label: 'يرى حضور الجميع',
+                                            color: AppColors.success,
+                                            backgroundColor: AppColors.successSoft,
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                  if (widget.currentUser.role == 'admin') ...[
+                                    const SizedBox(height: 8),
+                                    Align(
+                                      alignment: AlignmentDirectional.centerStart,
+                                      child: OutlinedButton.icon(
+                                        onPressed: () => _editDepartmentSettings(d),
+                                        icon: const Icon(Icons.tune_rounded, size: 17),
+                                        label: const Text('إعدادات القسم'),
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
