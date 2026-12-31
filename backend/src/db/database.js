@@ -395,8 +395,32 @@ export function migrate(db) {
   ensureColumn(db, 'tickets', 'expected_minutes', 'INTEGER NOT NULL DEFAULT 60');
   ensureColumn(db, 'tickets', 'next_visit_at', "TEXT DEFAULT ''");
   ensureColumn(db, 'tickets', 'visits_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'tickets', 'client_rating', 'INTEGER');
+  ensureColumn(db, 'tickets', 'client_feedback', "TEXT DEFAULT ''");
+  ensureColumn(db, 'tickets', 'client_signature', "TEXT DEFAULT ''");
+  ensureColumn(db, 'tickets', 'signed_at', 'TEXT');
 
   db.exec(`
+    CREATE TABLE IF NOT EXISTS device_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+      token TEXT NOT NULL UNIQUE,
+      platform TEXT NOT NULL DEFAULT 'android',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS inventory_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sku TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'قطع غيار',
+      quantity INTEGER NOT NULL DEFAULT 0,
+      min_quantity INTEGER NOT NULL DEFAULT 3,
+      unit_price REAL NOT NULL DEFAULT 0,
+      unit_label TEXT NOT NULL DEFAULT 'قطعة',
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS task_visits (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,

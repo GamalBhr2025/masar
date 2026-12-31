@@ -6,6 +6,7 @@ import '../../core/widgets/common_widgets.dart';
 import '../departments/departments_screen.dart';
 import '../employees/employees_screen.dart';
 import '../evaluations/evaluations_screen.dart';
+import '../inventory/inventory_screen.dart';
 import '../notifications/notifications_screen.dart';
 import '../permissions/permissions_screen.dart';
 import '../auth/registration_requests_screen.dart';
@@ -173,6 +174,16 @@ class MoreScreen extends StatelessWidget {
           ),
           const SizedBox(height: 10),
         ],
+        _MenuCard(
+          icon: Icons.inventory_2_outlined,
+          color: AppColors.primaryDark,
+          title: 'المخزون وقطع الغيار',
+          subtitle: 'متابعة الأرصدة، تنبيهات النقص، وصرف وتوريد القطع',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => InventoryScreen(api: api, currentUser: currentUser)),
+          ),
+        ),
+        const SizedBox(height: 10),
         if (canEmps) ...[
           _MenuCard(
             icon: Icons.groups_outlined,

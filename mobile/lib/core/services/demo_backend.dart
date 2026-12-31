@@ -2547,4 +2547,87 @@ class MasarDemoBackend {
     }
     return 'تم تنظيف $cleaned صورة منتهية الصلاحية مع الاحتفاظ الكامل بجميع بيانات المهام والتقارير.';
   }
+
+  // v2.17.0: Inventory, Client E-Signature & Rating, Device Token, Backup
+  final List<Map<String, dynamic>> _inventory = [
+    {'id': 1, 'sku': 'SP-PSU-650', 'name': 'وحدة طاقة Power Supply 650W', 'category': 'قطع غيار خوادم', 'quantity': 2, 'min_quantity': 3, 'unit_price': 1450, 'unit_label': 'قطعة', 'is_low_stock': true},
+    {'id': 2, 'sku': 'SP-CAB-CAT6', 'name': 'كابل شبكة Cat6 (لفة 100م)', 'category': 'شبكات', 'quantity': 8, 'min_quantity': 2, 'unit_price': 950, 'unit_label': 'لفة', 'is_low_stock': false},
+    {'id': 3, 'sku': 'SP-AP-WIFI6', 'name': 'نقطة اتصال Wi-Fi 6 داخلية', 'category': 'شبكات', 'quantity': 1, 'min_quantity': 2, 'unit_price': 3100, 'unit_label': 'جهاز', 'is_low_stock': true},
+  ];
+  int _nextInvId = 4;
+
+  Map<String, dynamic> getInventory({bool lowOnly = false}) {
+    final mapped = _inventory.map((i) {
+      final qty = (i['quantity'] as num).toInt();
+      final minQty = (i['min_quantity'] as num).toInt();
+      return {...i, 'is_low_stock': qty <= minQty};
+    }).toList();
+    final filtered = lowOnly ? mapped.where((i) => i['is_low_stock'] == true).toList() : mapped;
+    return {
+      'items': filtered,
+      'low_stock_count': mapped.where((i) => i['is_low_stock'] == true).length,
+    };
+  }
+
+  Map<String, dynamic> createInventoryItem({
+    required String name,
+    String sku = '',
+    int quantity = 0,
+    int minQuantity = 3,
+    double unitPrice = 0,
+  }) {
+    final item = {
+      'id': _nextInvId++,
+      'sku': sku.isEmpty ? 'SP-DEMO-$_nextInvId' : sku.toUpperCase(),
+      'name': name,
+      'category': 'قطع غيار',
+      'quantity': quantity,
+      'min_quantity': minQuantity,
+      'unit_price': unitPrice,
+      'unit_label': 'قطعة',
+      'is_low_stock': quantity <= minQuantity,
+    };
+    _inventory.insert(0, item);
+    return {'item': item};
+  }
+
+  Map<String, dynamic> adjustInventory(int id, int delta) {
+    final idx = _inventory.indexWhere((i) => i['id'] == id);
+    if (idx == -1) return {'message': 'الصنف غير موجود'};
+    final old = _inventory[idx];
+    final nextQty = ((old['quantity'] as num).toInt() + delta).clamp(0, 999999);
+    final minQty = (old['min_quantity'] as num).toInt();
+    final updated = {...old, 'quantity': nextQty, 'is_low_stock': nextQty <= minQty};
+    _inventory[idx] = updated;
+    return {
+      'item': updated,
+      'suggest_purchase': nextQty <= minQty,
+      'message': nextQty <= minQty ? 'وصل للحد الأدنى — يُنصح بطلب شراء' : 'تم تحديث رصيد المخزون',
+    };
+  }
+
+  Map<String, dynamic> signAndRateTicket(
+    int ticketId, {
+    required int rating,
+    required String signatureText,
+    String feedback = '',
+  }) {
+    final idx = _tickets.indexWhere((t) => t['id'] == ticketId);
+    if (idx != -1) {
+      _tickets[idx]['client_rating'] = rating;
+      _tickets[idx]['client_feedback'] = feedback;
+      _tickets[idx]['client_signature'] = signatureText;
+      _tickets[idx]['signed_at'] = DateTime.now().toIso8601String();
+    }
+    return {'message': 'تم حفظ التوقيع الإلكتروني وتقييم الخدمة بنجاح'};
+  }
+
+  Map<String, dynamic> registerDeviceToken(String token, {String platform = 'android'}) {
+    return {'saved': true, 'platform': platform};
+  }
+
+  Map<String, dynamic> createAdminBackup() {
+    return {'backed_up': false, 'in_memory': true, 'message': 'الوضع التجريبي — لا يوجد ملف قاعدة بيانات على القرص'};
+  }
 }
+

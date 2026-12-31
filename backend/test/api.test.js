@@ -40,7 +40,7 @@ async function api(path, { method = 'GET', token, body } = {}) {
 test('health v2 and login for admin/supervisor/agent', async () => {
   const health = await api('/api/health');
   assert.equal(health.status, 200);
-  assert.equal(health.data.version, '2.15.0');
+  assert.equal(health.data.version, '2.17.0');
 
   const a = await api('/api/auth/login', {
     method: 'POST',
@@ -961,6 +961,95 @@ test('v2.15.0: Ed25519 license verification and read-only mode when expired', as
     body: { license_key: expiredKey },
   });
   assert.equal(rejectExpired.status, 400);
+});
+
+test('v2.17.0: device tokens, inventory, client sign-and-rate, report HTML, CSV export, backup, and dashboard', async () => {
+  // 1) Device token registration
+  const tok = await api('/api/notifications/device-token', {
+    method: 'POST',
+    token: agentToken,
+    body: { token: 'fcm_test_token_1234567890', platform: 'android' },
+  });
+  assert.equal(tok.status, 200);
+  assert.equal(tok.data.saved, true);
+
+  // 2) Inventory list, create, adjust & low-stock alert
+  const inv0 = await api('/api/inventory', { token: supervisorToken });
+  assert.equal(inv0.status, 200);
+  assert.ok(inv0.data.items.length >= 5);
+
+  const createdItem = await api('/api/inventory', {
+    method: 'POST',
+    token: adminToken,
+    body: { sku: 'SP-TEST-01', name: 'بطارية UPS اختبار', quantity: 4, min_quantity: 3, unit_price: 500 },
+  });
+  assert.equal(createdItem.status, 201);
+  const itemId = createdItem.data.item.id;
+
+  const adj = await api(`/api/inventory/${itemId}/adjust`, {
+    method: 'POST',
+    token: agentToken,
+    body: { delta: -2 },
+  });
+  assert.equal(adj.status, 200);
+  assert.equal(adj.data.item.quantity, 2);
+  assert.equal(adj.data.item.is_low_stock, true);
+  assert.equal(adj.data.suggest_purchase, true);
+
+  // 3) Client sign-and-rate on resolved ticket
+  const listRes = await api('/api/tickets?completed_only=true', { token: supervisorToken });
+  const targetTicket = listRes.data.tickets.find((t) => t.assignee_id === 3) || listRes.data.tickets[0];
+  assert.ok(targetTicket);
+  const signed = await api(`/api/tickets/${targetTicket.id}/sign-and-rate`, {
+    method: 'POST',
+    token: supervisorToken,
+    body: { rating: 5, feedback: 'خدمة ممتازة وسريعة', signature_text: 'هشام عبدالحميد' },
+  });
+  assert.equal(signed.status, 200);
+  assert.equal(signed.data.ticket.client_rating, 5);
+  assert.ok(signed.data.ticket.signed_at);
+
+  // Confirm rating_points reflected in leaderboard
+  const lb = await api('/api/evaluations/points?period=month', { token: supervisorToken });
+  assert.equal(lb.status, 200);
+  const entry = lb.data.leaderboard.find((e) => e.id === targetTicket.assignee_id);
+  assert.ok(entry);
+  assert.ok(entry.rating_points >= 5);
+
+  // 4) Printable HTML maintenance report
+  const repRes = await fetch(`${baseUrl}/api/tickets/${targetTicket.id}/report-html`);
+  assert.equal(repRes.status, 200);
+  const repHtml = await repRes.text();
+  assert.ok(repHtml.includes('تقرير صيانة رسمي معتمد'));
+  assert.ok(repHtml.includes('هشام عبدالحميد'));
+
+  // 5) CSV Export with UTF-8 BOM
+  for (const type of ['attendance', 'points', 'penalties', 'tasks']) {
+    const csvRes = await fetch(`${baseUrl}/api/reports/export?type=${type}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(csvRes.status, 200);
+    const csvBytes = new Uint8Array(await csvRes.arrayBuffer());
+    assert.ok(
+      csvBytes.length >= 3 && csvBytes[0] === 0xef && csvBytes[1] === 0xbb && csvBytes[2] === 0xbf,
+      `Missing UTF-8 BOM for ${type}`
+    );
+  }
+
+  // 6) Admin backup endpoints (in-memory DB handled gracefully)
+  const bkp = await api('/api/admin/backup', { method: 'POST', token: adminToken });
+  assert.equal(bkp.status, 200);
+  assert.equal(bkp.data.in_memory, true);
+  const bkps = await api('/api/admin/backups', { token: adminToken });
+  assert.equal(bkps.status, 200);
+  assert.ok(Array.isArray(bkps.data.backups));
+
+  // 7) Built-in Arabic RTL Web Dashboard
+  const dashRes = await fetch(`${baseUrl}/dashboard`);
+  assert.equal(dashRes.status, 200);
+  const dashHtml = await dashRes.text();
+  assert.ok(dashHtml.includes('لوحة تحكم مسار'));
+  assert.ok(dashHtml.includes('SP-TEST-01'));
 });
 
 

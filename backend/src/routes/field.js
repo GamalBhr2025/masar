@@ -230,7 +230,7 @@ export function registerFieldRoutes(router) {
     const leaderboard = empRows.map((emp) => {
       // Completed tasks in period
       const doneTasks = ctx.db.prepare(`
-        SELECT id, created_at, started_trip_at, work_started_at, completed_at, resolved_at, expected_minutes
+        SELECT id, created_at, started_trip_at, work_started_at, completed_at, resolved_at, expected_minutes, client_rating
         FROM tickets
         WHERE assignee_id = ? AND status IN ('resolved', 'closed')
           AND COALESCE(resolved_at, completed_at, updated_at) LIKE ?
@@ -239,6 +239,7 @@ export function registerFieldRoutes(router) {
       let taskPoints = 0;
       let responsePoints = 0;
       let timePoints = 0;
+      let ratingPoints = 0;
       let totalActualMin = 0;
       let totalExpectedMin = 0;
       let responseSamples = 0;
@@ -246,6 +247,11 @@ export function registerFieldRoutes(router) {
 
       for (const tk of doneTasks) {
         taskPoints += 10;
+        const cr = Number(tk.client_rating || 0);
+        if (cr === 5) ratingPoints += 5;
+        else if (cr === 4) ratingPoints += 3;
+        else if (cr === 3) ratingPoints += 1;
+        else if (cr === 1 || cr === 2) ratingPoints -= 2;
         const expected = Number(tk.expected_minutes || 60);
         totalExpectedMin += expected;
 
@@ -327,7 +333,7 @@ export function registerFieldRoutes(router) {
         groupedPenalties[key].total_deducted += Number(p.points_deducted || 0);
       }
 
-      const totalPoints = taskPoints + responsePoints + timePoints + reportPoints + attendancePoints - rejectionPenalty - penaltyPoints;
+      const totalPoints = taskPoints + responsePoints + timePoints + ratingPoints + reportPoints + attendancePoints - rejectionPenalty - penaltyPoints;
 
       return {
         ...emp,
@@ -340,6 +346,7 @@ export function registerFieldRoutes(router) {
         task_points: taskPoints,
         response_points: responsePoints,
         time_points: timePoints,
+        rating_points: ratingPoints,
         report_points: reportPoints,
         attendance_points: attendancePoints,
         present_days: presentCnt,

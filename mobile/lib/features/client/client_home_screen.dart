@@ -184,6 +184,82 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
     }
   }
 
+  Future<void> _signAndRateDialog(Map<String, dynamic> ticket) async {
+    int selectedRating = (ticket['client_rating'] as num?)?.toInt() ?? 5;
+    final sigCtrl = TextEditingController(text: (ticket['client_signature'] as String?) ?? '');
+    final feedCtrl = TextEditingController(text: (ticket['client_feedback'] as String?) ?? '');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text('توقيع وتقييم الخدمة — ${ticket['ticket_number'] ?? ''}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: List.generate(5, (i) {
+                    final star = i + 1;
+                    return IconButton(
+                      onPressed: () => setDlg(() => selectedRating = star),
+                      icon: Icon(
+                        star <= selectedRating ? Icons.star_rounded : Icons.star_border_rounded,
+                        color: AppColors.warning,
+                        size: 32,
+                      ),
+                    );
+                  }),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: sigCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'التوقيع الإلكتروني (الاسم الكامل للمستلم) *',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: feedCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'ملاحظات أو تعليق (اختياري)',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('اعتماد التوقيع')),
+          ],
+        ),
+      ),
+    );
+    if (ok == true && sigCtrl.text.trim().isNotEmpty) {
+      final tid = (ticket['id'] as num?)?.toInt();
+      if (tid == null) return;
+      try {
+        final res = await widget.api.signAndRateTicket(
+          tid,
+          rating: selectedRating,
+          signatureText: sigCtrl.text.trim(),
+          feedback: feedCtrl.text.trim(),
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text((res['message'] as String?) ?? 'تم الحفظ'), backgroundColor: AppColors.success),
+        );
+        _load();
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$e'), backgroundColor: AppColors.danger),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final pages = [
@@ -304,7 +380,26 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                 color: AppColors.primary,
                                 backgroundColor: AppColors.primarySoft,
                               ),
+                            if ((t['client_rating'] as num?) != null && (t['client_rating'] as num) > 0)
+                              StatusBadge(
+                                label: 'تقييمك: ${t['client_rating']} ★',
+                                color: AppColors.warning,
+                                backgroundColor: AppColors.warningSoft,
+                              ),
                           ],
+                        ),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: OutlinedButton.icon(
+                            onPressed: () => _signAndRateDialog(t),
+                            icon: const Icon(Icons.draw_outlined, size: 17),
+                            label: Text(
+                              (t['client_signature']?.toString() ?? '').isNotEmpty
+                                  ? 'تعديل التوقيع والتقييم'
+                                  : 'توقيع استلام وتقييم الخدمة',
+                            ),
+                          ),
                         ),
                       ],
                     ),

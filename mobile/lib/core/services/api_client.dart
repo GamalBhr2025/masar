@@ -930,4 +930,75 @@ class MasarApiClient {
     final data = await _request('POST', '/api/media/cleanup');
     return (data['message'] as String?) ?? 'تم التنظيف';
   }
+
+  // v2.17.0: Inventory, Client E-Signature & Rating, Device Token, Admin Backup
+  Future<Map<String, dynamic>> getInventory({bool lowOnly = false}) async {
+    if (_demo != null) return _demo!.getInventory(lowOnly: lowOnly);
+    return _request('GET', '/api/inventory', query: lowOnly ? {'low_only': '1'} : null);
+  }
+
+  Future<Map<String, dynamic>> createInventoryItem({
+    required String name,
+    String sku = '',
+    int quantity = 0,
+    int minQuantity = 3,
+    double unitPrice = 0,
+  }) async {
+    if (_demo != null) {
+      return _demo!.createInventoryItem(
+        name: name,
+        sku: sku,
+        quantity: quantity,
+        minQuantity: minQuantity,
+        unitPrice: unitPrice,
+      );
+    }
+    return _request('POST', '/api/inventory', body: {
+      'name': name,
+      'sku': sku,
+      'quantity': quantity,
+      'min_quantity': minQuantity,
+      'unit_price': unitPrice,
+    });
+  }
+
+  Future<Map<String, dynamic>> adjustInventory(int id, int delta) async {
+    if (_demo != null) return _demo!.adjustInventory(id, delta);
+    return _request('POST', '/api/inventory/$id/adjust', body: {'delta': delta});
+  }
+
+  Future<Map<String, dynamic>> signAndRateTicket(
+    int ticketId, {
+    required int rating,
+    required String signatureText,
+    String feedback = '',
+  }) async {
+    if (_demo != null) {
+      return _demo!.signAndRateTicket(
+        ticketId,
+        rating: rating,
+        signatureText: signatureText,
+        feedback: feedback,
+      );
+    }
+    return _request('POST', '/api/tickets/$ticketId/sign-and-rate', body: {
+      'rating': rating,
+      'signature_text': signatureText,
+      'feedback': feedback,
+    });
+  }
+
+  Future<Map<String, dynamic>> registerDeviceToken(String token, {String platform = 'android'}) async {
+    if (_demo != null) return _demo!.registerDeviceToken(token, platform: platform);
+    return _request('POST', '/api/notifications/device-token', body: {
+      'token': token,
+      'platform': platform,
+    });
+  }
+
+  Future<Map<String, dynamic>> createAdminBackup() async {
+    if (_demo != null) return _demo!.createAdminBackup();
+    return _request('POST', '/api/admin/backup');
+  }
 }
+

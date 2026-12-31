@@ -533,6 +533,21 @@ export function seedDatabase(db) {
     new Date(now + 3 * 86_400_000).toISOString()
   );
 
+  // Starter spare parts inventory
+  const invCount = db.prepare('SELECT COUNT(*) AS cnt FROM inventory_items').get().cnt;
+  if (invCount === 0) {
+    const insInv = db.prepare(`
+      INSERT INTO inventory_items (sku, name, category, quantity, min_quantity, unit_price, unit_label, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const ts = new Date().toISOString();
+    insInv.run('SP-PSU-650', 'وحدة طاقة Power Supply 650W', 'قطع غيار خوادم', 2, 3, 1450, 'قطعة', ts);
+    insInv.run('SP-CAB-CAT6', 'كابل شبكة Cat6 (لفة 100م)', 'شبكات', 8, 2, 950, 'لفة', ts);
+    insInv.run('SP-POS-RDR', 'قارئ بطاقات نقاط البيع POS', 'أجهزة طرفية', 4, 2, 2200, 'جهاز', ts);
+    insInv.run('SP-AP-WIFI6', 'نقطة اتصال Wi-Fi 6 داخلية', 'شبكات', 1, 2, 3100, 'جهاز', ts);
+    insInv.run('SP-PRT-ROL', 'رول سحب ورق لطابعة العقود', 'صيانة طابعات', 10, 4, 280, 'قطعة', ts);
+  }
+
   return true;
 }
 
