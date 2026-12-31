@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 import '../../core/models/models.dart';
 import '../../core/services/api_client.dart';
 import '../../core/theme/app_theme.dart';
@@ -12,6 +13,7 @@ import '../settings/attendance_rules_screen.dart';
 import '../settings/owner_control_screen.dart';
 import '../sticker/sticker_screen.dart';
 import 'help_assistant_screen.dart';
+import 'voice_task_wizard_sheet.dart';
 
 class _CommandOption {
   final String id;
@@ -29,11 +31,10 @@ class _CommandOption {
   });
 }
 
-/// "رفيق مسار" — Smart Arabic (Egyptian & MSA) command assistant.
-/// Uses exact word-token matching + weighted scoring to avoid false positives
-/// (e.g. "مخزون" will never match "زون"), shows disambiguation choices when
-/// a request matches multiple screens, and forwards unmatched questions straight
-/// to HelpAssistantScreen.
+/// "رفيق مسار" — Smart Arabic (Egyptian & MSA) voice command assistant.
+/// Features a built-in microphone (speech_to_text), exact whole-word weighted
+/// scoring (so "مخزون" never matches "زون"), disambiguation choices when
+/// ambiguous, and direct launch of VoiceTaskWizardSheet for creating full tasks.
 class VoiceCommandSheet extends StatefulWidget {
   final MasarApiClient api;
   final Employee currentUser;
@@ -73,14 +74,74 @@ class VoiceCommandSheet extends StatefulWidget {
 }
 
 class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
+  final _speech = SpeechToText();
   final _ctrl = TextEditingController();
+  bool _listening = false;
+  String _voiceStatus = '';
   String _feedback = '';
   List<_CommandOption> _suggestions = const [];
 
   @override
   void dispose() {
+    _speech.stop();
     _ctrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _toggleMic() async {
+    if (_listening) {
+      await _speech.stop();
+      setState(() {
+        _listening = false;
+        _voiceStatus = 'تم إيقاف الاستماع.';
+      });
+      if (_ctrl.text.trim().isNotEmpty) _execute(_ctrl.text);
+      return;
+    }
+
+    final ok = await _speech.initialize(
+      onError: (e) {
+        if (!mounted) return;
+        setState(() {
+          _listening = false;
+          _voiceStatus = 'تعذر تشغيل الميكروفون: ${e.errorMsg}';
+        });
+      },
+      onStatus: (s) {
+        if (!mounted) return;
+        if (s == 'done' || s == 'notListening') {
+          setState(() => _listening = false);
+        }
+      },
+    );
+
+    if (!ok) {
+      if (!mounted) return;
+      setState(() => _voiceStatus = 'الميكروفون غير متاح — تحقق من إذن الصوت أو اكتب أمرك.');
+      return;
+    }
+
+    setState(() {
+      _listening = true;
+      _feedback = '';
+      _suggestions = const [];
+      _voiceStatus = 'جاري الاستماع بالعربية... تحدّث الآن';
+    });
+
+    await _speech.listen(
+      listenOptions: SpeechListenOptions(partialResults: true, localeId: 'ar_EG'),
+      onResult: (res) {
+        if (!mounted) return;
+        setState(() => _ctrl.text = res.recognizedWords);
+        if (res.finalResult && res.recognizedWords.trim().isNotEmpty) {
+          setState(() {
+            _listening = false;
+            _voiceStatus = '';
+          });
+          _execute(res.recognizedWords);
+        }
+      },
+    );
   }
 
   String _norm(String s) => s
@@ -93,8 +154,6 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 
-  /// Matches whole normalized words (optionally stripping leading "ال" or "و"/"ب"/"ل")
-  /// so "زون" NEVER falsely matches inside "مخزون".
   Set<String> _tokens(String normText) {
     final out = <String>{};
     for (final raw in normText.split(' ')) {
@@ -143,7 +202,7 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
     final q = _norm(raw);
     if (q.isEmpty) {
       setState(() {
-        _feedback = 'قل أو اكتب ما تريد (مثال: «افتح المخزون» أو «توجيه طلب للمحاسب»).';
+        _feedback = 'اضغط الميكروفون وتحدّث أو اكتب أمرك (مثال: «افتح مهمة جديدة للعميل شركة النور»).';
         _suggestions = const [];
       });
       return;
@@ -160,7 +219,32 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
       }
     }
 
-    // 1) Registration requests (Owner or approve_registrations)
+    // 0) Create NEW task by voice (high priority when "عميل"/"مهمة جديدة"/"افتح مهمة")
+    var createTaskScore = _score(
+      q,
+      toks,
+      phrases: ['مهمه جديده', 'افتح مهمه', 'اعمل مهمه', 'انشاء مهمه', 'باسم العميل', 'مهمه للعميل'],
+    );
+    if (toks.contains('مهمه') && (toks.contains('عميل') || toks.contains('عنوان') || toks.contains('عنوانه'))) {
+      createTaskScore += 8;
+    }
+    addIf(
+      'create_task',
+      'إنشاء مهمة جديدة بالصوت (العميل والفنيين وقطع الغيار)',
+      Icons.add_task_rounded,
+      createTaskScore,
+      () {
+        nav.pop();
+        VoiceTaskWizardSheet.open(
+          context,
+          api: widget.api,
+          currentUser: u,
+          initialTranscript: raw,
+        );
+      },
+    );
+
+    // 1) Registration requests
     addIf(
       'registrations',
       'طلبات تسجيل الحسابات الجديدة',
@@ -224,7 +308,7 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
       },
     );
 
-    // 4) Inventory & spare parts (matches exact token — NEVER confused with "زون"!)
+    // 4) Inventory & spare parts
     addIf(
       'inventory',
       'المخزون وقطع الغيار',
@@ -357,7 +441,7 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
       _score(
         q,
         toks,
-        phrases: ['مهمه جديده', 'المهام الميدانيه', 'بلاغ صيانه'],
+        phrases: ['المهام الميدانيه', 'بلاغ صيانه'],
         words: ['مهام', 'مهمه', 'بلاغ', 'بلاغات'],
       ),
       () {
@@ -368,7 +452,6 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
 
     candidates.sort((a, b) => b.score.compareTo(a.score));
 
-    // No match -> open HelpAssistantScreen cleanly with user's intent
     if (candidates.isEmpty) {
       nav.pop();
       nav.push(MaterialPageRoute(
@@ -382,13 +465,11 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
       return;
     }
 
-    // Clear winner -> execute directly
     if (candidates.length == 1 || candidates[0].score >= candidates[1].score + 3) {
       candidates[0].execute();
       return;
     }
 
-    // Ambiguous -> show confirmation options instead of jumping to wrong screen
     setState(() {
       _feedback = 'وجدت أكثر من خيار قريب لطلبك — اختر الشاشة المقصودة:';
       _suggestions = candidates.take(3).toList();
@@ -398,12 +479,12 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
   @override
   Widget build(BuildContext context) {
     final quickCommands = [
+      'افتح مهمة جديدة',
       'توجيه طلب للمحاسب',
       'افتح الحضور',
       'طلبات تسجيل الحسابات',
       'النطاق الجغرافي',
       'افتح المخزون',
-      'افتح المهام',
       'افتح الخريطة',
       if (widget.currentUser.isOwner) 'لوحة المالك',
     ];
@@ -415,17 +496,17 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Row(
+            Row(
               children: [
-                RafiqMascot(size: 52, animate: true),
-                SizedBox(width: 12),
-                Expanded(
+                RafiqMascot(size: 52, animate: _listening),
+                const SizedBox(width: 12),
+                const Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text('رفيق مسار', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
                       Text(
-                        'أهلاً بك! تحدّث عبر مايك لوحة المفاتيح أو اكتب أمرك وسأوجّهك فوراً.',
+                        'اضغط زر الميكروفون وتحدّث مباشرة بالعربية أو اكتب أمرك.',
                         style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
                       ),
                     ],
@@ -433,15 +514,53 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
                 ),
               ],
             ),
+            const SizedBox(height: 14),
+            Center(
+              child: GestureDetector(
+                onTap: _toggleMic,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  width: _listening ? 82 : 70,
+                  height: _listening ? 82 : 70,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: _listening ? AppColors.danger : AppColors.primary,
+                    boxShadow: [
+                      BoxShadow(
+                        color: (_listening ? AppColors.danger : AppColors.primary).withValues(alpha: 0.35),
+                        blurRadius: _listening ? 22 : 10,
+                        spreadRadius: _listening ? 4 : 1,
+                      ),
+                    ],
+                  ),
+                  child: Icon(
+                    _listening ? Icons.stop_rounded : Icons.mic_rounded,
+                    color: Colors.white,
+                    size: 36,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _voiceStatus.isNotEmpty
+                  ? _voiceStatus
+                  : (_listening ? 'جاري الاستماع...' : 'اضغط على الميكروفون للتحدث مع رفيق مسار'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: _listening ? AppColors.danger : AppColors.textSecondary,
+              ),
+            ),
             const SizedBox(height: 12),
             TextField(
               controller: _ctrl,
-              autofocus: true,
               textInputAction: TextInputAction.send,
               onSubmitted: _execute,
               decoration: InputDecoration(
-                hintText: 'مثال: افتح المخزون أو توجيه طلب للمحاسب...',
-                prefixIcon: const Icon(Icons.mic_rounded, color: AppColors.primary),
+                hintText: 'مثال: افتح مهمة جديدة باسم العميل شركة النور...',
+                prefixIcon: const Icon(Icons.edit_note_rounded, color: AppColors.primary),
                 suffixIcon: IconButton(
                   icon: const Icon(Icons.send_rounded, color: AppColors.primary),
                   onPressed: () => _execute(_ctrl.text),

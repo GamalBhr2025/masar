@@ -40,7 +40,7 @@ async function api(path, { method = 'GET', token, body } = {}) {
 test('health v2 and login for admin/supervisor/agent', async () => {
   const health = await api('/api/health');
   assert.equal(health.status, 200);
-  assert.equal(health.data.version, '2.29.0');
+  assert.equal(health.data.version, '2.30.0');
 
   const a = await api('/api/auth/login', {
     method: 'POST',

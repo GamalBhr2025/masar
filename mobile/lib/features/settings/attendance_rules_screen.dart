@@ -59,14 +59,16 @@ class _AttendanceRulesScreenState extends State<AttendanceRulesScreen> {
     );
   }
 
+  bool _rulesUnavailable = false;
+
   Future<void> _load() async {
     setState(() {
       _loading = true;
       _error = null;
+      _rulesUnavailable = false;
     });
     try {
       final zone = await widget.api.getGeofence();
-      final rules = await widget.api.getAttendanceRules();
       if (!mounted) return;
       if (zone != null) {
         _zoneNameCtrl.text = zone.name;
@@ -75,10 +77,16 @@ class _AttendanceRulesScreenState extends State<AttendanceRulesScreen> {
         _lngCtrl.text = zone.lng.toStringAsFixed(6);
         _radiusCtrl.text = '${zone.radiusMeters}';
       }
-      _maxInCtrl.text = (rules['latest_check_in_time'] ?? '') as String;
-      _maxOutCtrl.text = (rules['latest_check_out_time'] ?? '') as String;
-      _enforceOutZone = rules['enforce_checkout_zone'] != false;
-      _tzCtrl.text = '${rules['timezone_offset_minutes'] ?? 120}';
+      try {
+        final rules = await widget.api.getAttendanceRules();
+        if (!mounted) return;
+        _maxInCtrl.text = (rules['latest_check_in_time'] ?? '') as String;
+        _maxOutCtrl.text = (rules['latest_check_out_time'] ?? '') as String;
+        _enforceOutZone = rules['enforce_checkout_zone'] != false;
+        _tzCtrl.text = '${rules['timezone_offset_minutes'] ?? 120}';
+      } catch (_) {
+        if (mounted) setState(() => _rulesUnavailable = true);
+      }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
@@ -262,6 +270,20 @@ class _AttendanceRulesScreenState extends State<AttendanceRulesScreen> {
                               ],
                             ),
                             const SizedBox(height: 6),
+                            if (_rulesUnavailable) ...[
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                margin: const EdgeInsets.only(bottom: 10),
+                                decoration: BoxDecoration(
+                                  color: AppColors.warning.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: const Text(
+                                  'قواعد أوقات الحضور والانصراف تتطلب تحديث ملفات الخادم إلى v2.30.0. تعديل النطاق الجغرافي بالأعلى يعمل الآن بشكل طبيعي.',
+                                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.warning),
+                                ),
+                              ),
+                            ],
                             const Text(
                               'أي تسجيل حضور أو انصراف بعد الوقت المحدد يتحوّل تلقائياً إلى طلب معلّق بانتظار موافقة المدير مع ذكر السبب.',
                               style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
