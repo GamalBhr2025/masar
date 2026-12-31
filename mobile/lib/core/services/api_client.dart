@@ -17,7 +17,7 @@ class MasarApiClient {
   MasarApiClient({
     String? baseUrl,
     http.Client? httpClient,
-  })  : baseUrl = (baseUrl ?? const String.fromEnvironment('API_URL', defaultValue: 'http://10.0.2.2:4000'))
+  })  : baseUrl = (baseUrl ?? const String.fromEnvironment('API_URL', defaultValue: 'https://3b.albazsolutions.com'))
             .replaceAll(RegExp(r'/$'), ''),
         _client = httpClient ?? http.Client();
 
@@ -86,7 +86,12 @@ class MasarApiClient {
     } on ApiException {
       rethrow;
     } catch (_) {
-      throw ApiException('تعذر الاتصال بالخادم ($baseUrl). يمكنك تفعيل الوضع التجريبي المحلي أو ضبط رابط الخادم.');
+      const allowDemo = bool.fromEnvironment('ALLOW_DEMO', defaultValue: true);
+      throw ApiException(
+        allowDemo
+            ? 'تعذر الاتصال بالخادم ($baseUrl). يمكنك تفعيل الوضع التجريبي المحلي أو ضبط رابط الخادم.'
+            : 'تعذر الاتصال بالخادم ($baseUrl). يرجى التأكد من اتصال الإنترنت أو ضبط رابط الخادم.',
+      );
     }
 
     Map<String, dynamic> data;

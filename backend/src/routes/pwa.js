@@ -77,8 +77,8 @@ const PWA_HTML = `<!DOCTYPE html>
   <section id="loginView" class="card">
     <h3 style="margin-top:0;">تسجيل الدخول — مسار</h3>
     <p class="muted">يعمل على iPhone (Safari ← مشاركة ← إضافة للشاشة الرئيسية) وعلى Android 5 فأعلى.</p>
-    <input id="email" type="email" placeholder="البريد الإلكتروني" value="admin@masar.local" />
-    <input id="password" type="password" placeholder="كلمة المرور" value="Masar@2026" />
+    <input id="email" type="email" placeholder="البريد الإلكتروني" />
+    <input id="password" type="password" placeholder="كلمة المرور" />
     <button style="width:100%;" onclick="doLogin()">دخول</button>
   </section>
 

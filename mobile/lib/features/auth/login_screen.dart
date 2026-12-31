@@ -19,9 +19,10 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
+  static const bool _allowDemo = bool.fromEnvironment('ALLOW_DEMO', defaultValue: true);
   final _formKey = GlobalKey<FormState>();
-  final _emailCtrl = TextEditingController(text: 'admin@masar.local');
-  final _passCtrl = TextEditingController(text: 'Masar@2026');
+  final _emailCtrl = TextEditingController(text: _allowDemo ? 'admin@masar.local' : '');
+  final _passCtrl = TextEditingController(text: _allowDemo ? 'Masar@2026' : '');
   late final TextEditingController _serverCtrl = TextEditingController(text: widget.api.baseUrl);
   bool _loading = false;
   bool _obscure = true;
@@ -503,7 +504,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 textDirection: TextDirection.ltr,
                                 decoration: const InputDecoration(
                                   labelText: 'رابط خادم Node.js',
-                                  hintText: 'http://10.0.2.2:4000',
+                                  hintText: 'https://3b.albazsolutions.com',
                                   prefixIcon: Icon(Icons.link_rounded),
                                 ),
                               ),
