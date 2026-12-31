@@ -2811,5 +2811,46 @@ class MasarDemoBackend {
           : 'تم اعتماد مطابقة قطع الغيار (لا يوجد مرتجع)',
     };
   }
+
+  Map<String, dynamic> getTicketTimeReport(int ticketId) {
+    final t = _tickets.where((x) => x['id'] == ticketId).firstOrNull;
+    final exp = (t?['expected_minutes'] as num?)?.toInt() ?? 60;
+    int minsBetween(String? a, String? b) {
+      if (a == null || b == null || a.isEmpty || b.isEmpty) return 0;
+      final da = DateTime.tryParse(a);
+      final db = DateTime.tryParse(b);
+      if (da == null || db == null) return 0;
+      final diff = db.difference(da).inMinutes;
+      return diff > 0 ? diff : 0;
+    }
+
+    final outbound = minsBetween(t?['started_trip_at'] as String?, t?['arrived_at'] as String?);
+    final waitBefore = minsBetween(t?['arrived_at'] as String?, t?['work_started_at'] as String?);
+    final workActual = minsBetween(t?['work_started_at'] as String?, (t?['completed_at'] ?? t?['resolved_at']) as String?);
+    final wrapAfter = minsBetween(t?['completed_at'] as String?, t?['departed_at'] as String?);
+    final overhead = waitBefore + wrapAfter;
+    final total = outbound + overhead + workActual;
+
+    final slice = {
+      'label': 'الزيارة الأساسية',
+      'visit_number': 1,
+      'total_task_minutes': total,
+      'travel_minutes': outbound,
+      'outbound_travel_minutes': outbound,
+      'return_travel_minutes': 0,
+      'at_client_overhead_minutes': overhead,
+      'wait_before_work_minutes': waitBefore,
+      'wrap_after_work_minutes': wrapAfter,
+      'actual_work_minutes': workActual,
+    };
+    return {
+      'ticket_id': ticketId,
+      'ticket_number': t?['ticket_number'] ?? '',
+      'expected_minutes': exp,
+      'visits_count': 1,
+      'totals': slice,
+      'visits': [slice],
+    };
+  }
 }
 

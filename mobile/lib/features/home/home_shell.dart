@@ -10,6 +10,7 @@ import '../departments/internal_requests_screen.dart';
 import '../help/help_assistant_screen.dart';
 import '../map/tracking_map_screen.dart';
 import '../notifications/notifications_screen.dart';
+import '../settings/theme_presets_screen.dart';
 import '../tickets/tickets_screen.dart';
 
 class HomeShell extends StatefulWidget {
@@ -269,6 +270,17 @@ class _HomeShellState extends State<HomeShell> {
       appBar: AppBar(
         title: Text(titles[safeIndex]),
         actions: [
+          IconButton(
+            tooltip: 'قوالب التصميم',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ThemePresetsScreen(api: widget.api, currentUser: user),
+                ),
+              );
+            },
+            icon: const Icon(Icons.palette_outlined),
+          ),
           IconButton(
             tooltip: 'المساعد الذكي والدليل المصوّر',
             onPressed: () {

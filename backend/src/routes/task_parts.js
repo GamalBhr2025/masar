@@ -196,4 +196,101 @@ export function registerTaskPartsRoutes(router) {
         : 'تم اعتماد مطابقة قطع الغيار (لا يوجد مرتجع)',
     });
   });
+
+  // 4-Part Task Time Breakdown Report (restarts & accumulates per continuation visit)
+  router.get('/api/tickets/:id/time-report', requireAuth, (ctx) => {
+    const ticketId = Number(ctx.params.id);
+    const ticket = ctx.db.prepare('SELECT * FROM tickets WHERE id = ?').get(ticketId);
+    if (!ticket) throw new HttpError(404, 'المهمة غير موجودة');
+
+    const minsBetween = (a, b) => {
+      if (!a || !b) return 0;
+      const ms = new Date(b).getTime() - new Date(a).getTime();
+      return ms > 0 ? Math.round(ms / 60_000) : 0;
+    };
+
+    const visits = ctx.db.prepare(`
+      SELECT v.*, e.full_name AS technician_name
+      FROM task_visits v
+      LEFT JOIN employees e ON e.id = v.employee_id
+      WHERE v.ticket_id = ?
+      ORDER BY v.visit_number ASC, v.id ASC
+    `).all(ticketId);
+
+    const buildSlice = (row, nextRow = null, label = '') => {
+      const sTrip = row.started_trip_at;
+      const arr = row.arrived_at;
+      const wStart = row.work_started_at;
+      const comp = row.completed_at || row.resolved_at;
+      const dep = row.departed_at;
+
+      const outboundTravel = minsBetween(sTrip, arr);
+      const returnTravel = nextRow?.started_trip_at ? minsBetween(dep, nextRow.started_trip_at) : 0;
+      const travelMinutes = outboundTravel + returnTravel;
+
+      const waitBeforeWork = minsBetween(arr, wStart);
+      const wrapAfterWork = minsBetween(comp, dep);
+      const atClientOverheadMinutes = waitBeforeWork + wrapAfterWork;
+
+      const actualWorkMinutes = minsBetween(wStart, comp) || Number(row.duration_minutes || 0);
+
+      const startAnchor = sTrip || arr || wStart;
+      const endAnchor = dep || comp || wStart;
+      const totalTaskMinutes = Math.max(
+        minsBetween(startAnchor, endAnchor),
+        travelMinutes + atClientOverheadMinutes + actualWorkMinutes
+      );
+
+      return {
+        label,
+        visit_number: row.visit_number || 1,
+        technician_name: row.technician_name || '',
+        outcome: row.outcome || ticket.status,
+        total_task_minutes: totalTaskMinutes,
+        travel_minutes: travelMinutes,
+        outbound_travel_minutes: outboundTravel,
+        return_travel_minutes: returnTravel,
+        at_client_overhead_minutes: atClientOverheadMinutes,
+        wait_before_work_minutes: waitBeforeWork,
+        wrap_after_work_minutes: wrapAfterWork,
+        actual_work_minutes: actualWorkMinutes,
+      };
+    };
+
+    const breakdownVisits = visits.length > 0
+      ? visits.map((v, i) => buildSlice(v, visits[i + 1] || null, `الزيارة #${v.visit_number || i + 1}`))
+      : [buildSlice(ticket, null, 'الزيارة الأساسية')];
+
+    const totals = breakdownVisits.reduce(
+      (acc, v) => ({
+        total_task_minutes: acc.total_task_minutes + v.total_task_minutes,
+        travel_minutes: acc.travel_minutes + v.travel_minutes,
+        outbound_travel_minutes: acc.outbound_travel_minutes + v.outbound_travel_minutes,
+        return_travel_minutes: acc.return_travel_minutes + v.return_travel_minutes,
+        at_client_overhead_minutes: acc.at_client_overhead_minutes + v.at_client_overhead_minutes,
+        wait_before_work_minutes: acc.wait_before_work_minutes + v.wait_before_work_minutes,
+        wrap_after_work_minutes: acc.wrap_after_work_minutes + v.wrap_after_work_minutes,
+        actual_work_minutes: acc.actual_work_minutes + v.actual_work_minutes,
+      }),
+      {
+        total_task_minutes: 0,
+        travel_minutes: 0,
+        outbound_travel_minutes: 0,
+        return_travel_minutes: 0,
+        at_client_overhead_minutes: 0,
+        wait_before_work_minutes: 0,
+        wrap_after_work_minutes: 0,
+        actual_work_minutes: 0,
+      }
+    );
+
+    sendJson(ctx.res, 200, {
+      ticket_id: ticketId,
+      ticket_number: ticket.ticket_number,
+      expected_minutes: Number(ticket.expected_minutes || 60),
+      visits_count: breakdownVisits.length,
+      totals,
+      visits: breakdownVisits,
+    });
+  });
 }

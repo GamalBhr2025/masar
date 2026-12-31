@@ -5,7 +5,9 @@ import '../../core/services/location_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common_widgets.dart';
 import '../../core/widgets/map_location_picker.dart';
+import '../../core/widgets/voice_input_button.dart';
 import 'task_parts_section.dart';
+import 'task_time_report_card.dart';
 
 class TicketDetailScreen extends StatefulWidget {
   final MasarApiClient api;
@@ -565,6 +567,23 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
     final partsCtrl = TextEditingController();
     final recCtrl = TextEditingController();
     final durCtrl = TextEditingController(text: '45');
+
+    List<Map<String, dynamic>> dispatchedParts = [];
+    try {
+      final pRes = await widget.api.getTicketParts(widget.ticketId);
+      final isMgr = widget.currentUser.isManager;
+      dispatchedParts = (pRes['parts'] as List<dynamic>? ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .where((p) => p['return_approved'] != true && (isMgr || p['assigned_to'] == null || p['assigned_to'] == widget.currentUser.id))
+          .toList();
+    } catch (_) {}
+
+    final usedCtrls = {
+      for (final p in dispatchedParts)
+        (p['id'] as num).toInt(): TextEditingController(text: '${p['used_qty'] ?? 0}'),
+    };
+
+    if (!mounted) return;
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -585,17 +604,47 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
               TextField(
                 controller: summaryCtrl,
                 maxLines: 3,
-                decoration: const InputDecoration(labelText: 'ملخص الأعمال المنفذة *'),
+                decoration: InputDecoration(
+                  labelText: 'ملخص الأعمال المنفذة *',
+                  suffixIcon: VoiceInputButton(controller: summaryCtrl),
+                ),
               ),
               const SizedBox(height: 10),
+              if (dispatchedParts.isNotEmpty) ...[
+                const Text(
+                  'اختيار قطع الغيار المستخدمة من المصروف للمهمة:',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.primaryDark),
+                ),
+                const SizedBox(height: 6),
+                ...dispatchedParts.map((p) {
+                  final pid = (p['id'] as num).toInt();
+                  final disp = (p['dispatched_qty'] as num).toInt();
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: TextField(
+                      controller: usedCtrls[pid],
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: '${p['item_name']} (المنصرف: $disp)',
+                        helperText: 'الباقي سيُسجّل تلقائياً كراجع للمخزن',
+                      ),
+                    ),
+                  );
+                }),
+              ],
               TextField(
                 controller: partsCtrl,
-                decoration: const InputDecoration(labelText: 'قطع الغيار المستخدمة'),
+                decoration: const InputDecoration(
+                  labelText: 'ملاحظات إضافية عن قطع الغيار (اختياري)',
+                ),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: recCtrl,
-                decoration: const InputDecoration(labelText: 'توصيات للزيارة القادمة'),
+                decoration: InputDecoration(
+                  labelText: 'توصيات للزيارة القادمة',
+                  suffixIcon: VoiceInputButton(controller: recCtrl),
+                ),
               ),
               const SizedBox(height: 10),
               TextField(
@@ -608,9 +657,32 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
               FilledButton(
                 onPressed: () async {
                   if (summaryCtrl.text.trim().isEmpty) return;
+                  final partsSummary = dispatchedParts.isEmpty
+                      ? partsCtrl.text.trim()
+                      : [
+                          ...dispatchedParts.map((p) {
+                            final pid = (p['id'] as num).toInt();
+                            final used = int.tryParse(usedCtrls[pid]!.text.trim()) ?? 0;
+                            final disp = (p['dispatched_qty'] as num).toInt();
+                            return '${p['item_name']}: مستخدم $used من $disp';
+                          }),
+                          if (partsCtrl.text.trim().isNotEmpty) partsCtrl.text.trim(),
+                        ].join(' • ');
+
+                  if (dispatchedParts.isNotEmpty) {
+                    final usages = dispatchedParts.map((p) {
+                      final pid = (p['id'] as num).toInt();
+                      final used = int.tryParse(usedCtrls[pid]!.text.trim()) ?? 0;
+                      return {'part_id': pid, 'used_qty': used};
+                    }).toList();
+                    try {
+                      await widget.api.recordTicketPartsUsage(widget.ticketId, usages: usages);
+                    } catch (_) {}
+                  }
+
                   await widget.api.addTaskReport(widget.ticketId, {
                     'summary': summaryCtrl.text.trim(),
-                    'parts_used': partsCtrl.text.trim(),
+                    'parts_used': partsSummary,
                     'recommendations': recCtrl.text.trim(),
                     'duration_minutes': int.tryParse(durCtrl.text) ?? 0,
                     'client_status': 'مكتمل',
@@ -1061,6 +1133,11 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
                             ),
                           ),
                           const SizedBox(height: 10),
+                          TaskTimeReportCard(
+                            api: widget.api,
+                            ticketId: widget.ticketId,
+                          ),
+                          const SizedBox(height: 10),
                           TaskPartsSection(
                             api: widget.api,
                             ticketId: widget.ticketId,
@@ -1085,6 +1162,7 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
                                 controller: _noteCtrl,
                                 decoration: InputDecoration(
                                   hintText: _isInternal ? 'ملاحظة داخلية للفريق...' : 'تحديث عام...',
+                                  suffixIcon: VoiceInputButton(controller: _noteCtrl),
                                 ),
                               ),
                             ),

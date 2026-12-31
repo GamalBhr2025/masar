@@ -52,13 +52,15 @@ class _MasarAppState extends State<MasarApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'مسار — إدارة الموظفين والدعم الفني',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(),
-      locale: const Locale('ar'),
-      supportedLocales: const [Locale('ar')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    return ValueListenableBuilder<String>(
+      valueListenable: ThemeController.activePreset,
+      builder: (_, presetId, _) => MaterialApp(
+        title: 'مسار — إدارة الموظفين والدعم الفني',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.forPreset(presetId),
+        locale: const Locale('ar'),
+        supportedLocales: const [Locale('ar')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
       home: _currentUser == null
           ? LoginScreen(api: _api, onLoggedIn: _handleLogin)
           : LocationGuard(
@@ -74,6 +76,7 @@ class _MasarAppState extends State<MasarApp> {
                 onLogout: _handleLogout,
               ),
             ),
+      ),
     );
   }
 }

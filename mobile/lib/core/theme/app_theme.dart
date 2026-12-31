@@ -99,6 +99,94 @@ class AppTheme {
       ),
     );
   }
+
+  static ThemeData forPreset(String presetId) {
+    if (presetId == 'teal') return light();
+    final isDark = presetId == 'dark';
+    final primary = switch (presetId) {
+      'blue' => const Color(0xFF1D4ED8),
+      'dark' => const Color(0xFF14B8A6),
+      'amber' => const Color(0xFFB45309),
+      _ => AppColors.primary,
+    };
+    final primarySoft = switch (presetId) {
+      'blue' => const Color(0xFFDBEAFE),
+      'dark' => const Color(0xFF134E4A),
+      'amber' => const Color(0xFFFEF3C7),
+      _ => AppColors.primarySoft,
+    };
+    final bg = switch (presetId) {
+      'blue' => const Color(0xFFF1F5F9),
+      'dark' => const Color(0xFF0F172A),
+      'amber' => const Color(0xFFFFFBEB),
+      _ => AppColors.background,
+    };
+    final surface = isDark ? const Color(0xFF1E293B) : Colors.white;
+    final border = isDark ? const Color(0xFF334155) : AppColors.border;
+    final textPrimary = isDark ? const Color(0xFFF8FAFC) : AppColors.textPrimary;
+
+    final scheme = ColorScheme.fromSeed(
+      seedColor: primary,
+      primary: primary,
+      surface: surface,
+      brightness: isDark ? Brightness.dark : Brightness.light,
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: scheme,
+      scaffoldBackgroundColor: bg,
+      appBarTheme: AppBarTheme(
+        backgroundColor: surface,
+        foregroundColor: textPrimary,
+        elevation: 0,
+        scrolledUnderElevation: 0.5,
+        centerTitle: false,
+        titleTextStyle: TextStyle(color: textPrimary, fontSize: 18.5, fontWeight: FontWeight.w700),
+      ),
+      cardTheme: CardThemeData(
+        color: surface,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: border),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: surface,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: primary, width: 1.5)),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: primary,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: surface,
+        indicatorColor: primarySoft,
+      ),
+    );
+  }
+}
+
+class ThemeController {
+  ThemeController._();
+  static final ValueNotifier<String> activePreset = ValueNotifier<String>('teal');
+
+  static void setTheme(String presetId) {
+    if (activePreset.value != presetId) {
+      activePreset.value = presetId;
+    }
+  }
 }
 
 Color parseHexColor(String? hex, [Color fallback = AppColors.primary]) {

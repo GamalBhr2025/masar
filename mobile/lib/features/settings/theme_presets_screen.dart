@@ -58,6 +58,7 @@ class _ThemePresetsScreenState extends State<ThemePresetsScreen> {
     if (_allowed.isEmpty) return;
     if (!_allowed.contains(_defaultTheme)) _defaultTheme = _allowed.first;
     try {
+      ThemeController.setTheme(_defaultTheme);
       final res = await widget.api.saveThemeConfig(
         defaultTheme: _defaultTheme,
         allowedThemes: _allowed,
@@ -66,7 +67,7 @@ class _ThemePresetsScreenState extends State<ThemePresetsScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text((res['message'] as String?) ?? 'تم حفظ قوالب التصميم بنجاح'),
+          content: Text((res['message'] as String?) ?? 'تم حفظ وتطبيق قالب التصميم فوراً'),
           backgroundColor: AppColors.success,
         ),
       );
@@ -110,7 +111,7 @@ class _ThemePresetsScreenState extends State<ThemePresetsScreen> {
                         child: isSelected ? const Icon(Icons.check_rounded, color: Colors.white) : null,
                       ),
                       title: Text(p.$2, style: const TextStyle(fontWeight: FontWeight.w800)),
-                      subtitle: Text(isAllowed ? 'مسموح به' : 'مقفل من الإدارة'),
+                      subtitle: Text(isAllowed ? 'اضغط للتجربة والتطبيق الفوري' : 'مقفل من الإدارة'),
                       trailing: isAdmin
                           ? Checkbox(
                               value: isAllowed,
@@ -125,7 +126,12 @@ class _ThemePresetsScreenState extends State<ThemePresetsScreen> {
                               },
                             )
                           : (isSelected ? const Icon(Icons.check_circle_rounded, color: AppColors.primary) : null),
-                      onTap: isAllowed ? () => setState(() => _defaultTheme = id) : null,
+                      onTap: isAllowed
+                          ? () {
+                              setState(() => _defaultTheme = id);
+                              ThemeController.setTheme(id);
+                            }
+                          : null,
                     ),
                   );
                 }),
@@ -139,8 +145,9 @@ class _ThemePresetsScreenState extends State<ThemePresetsScreen> {
                 else
                   FilledButton.icon(
                     onPressed: () {
+                      ThemeController.setTheme(_defaultTheme);
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('تم اختيار القالب بنجاح — يُطبّق في الجلسة ونسخة الويب PWA')),
+                        const SnackBar(content: Text('تم تطبيق القالب فوراً على التطبيق'), backgroundColor: AppColors.success),
                       );
                     },
                     icon: const Icon(Icons.palette_outlined),

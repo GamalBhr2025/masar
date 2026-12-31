@@ -1110,5 +1110,11 @@ class MasarApiClient {
     if (_demo != null) return _demo!.approveTicketPartsReturn(ticketId);
     return _request('POST', '/api/tickets/$ticketId/parts/approve-return');
   }
+
+  // v2.21.0: 4-Part Task Time Breakdown Report
+  Future<Map<String, dynamic>> getTicketTimeReport(int ticketId) async {
+    if (_demo != null) return _demo!.getTicketTimeReport(ticketId);
+    return _request('GET', '/api/tickets/$ticketId/time-report');
+  }
 }
 

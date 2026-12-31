@@ -40,7 +40,7 @@ async function api(path, { method = 'GET', token, body } = {}) {
 test('health v2 and login for admin/supervisor/agent', async () => {
   const health = await api('/api/health');
   assert.equal(health.status, 200);
-  assert.equal(health.data.version, '2.20.0');
+  assert.equal(health.data.version, '2.21.0');
 
   const a = await api('/api/auth/login', {
     method: 'POST',
@@ -1228,6 +1228,22 @@ test('v2.20.0: task spare parts dispatch, tech usage report, return reconciliati
   });
   assert.equal(appr2.status, 200);
   assert.equal(appr2.data.returned_added_to_stock, 0);
+});
+
+test('v2.21.0: 4-part task time breakdown report (total, travel, at-client overhead, actual work) across visits', async () => {
+  // Find a resolved ticket with timestamps (TK-2044)
+  const list = await api('/api/tickets?completed_only=true', { token: supervisorToken });
+  const tk = list.data.tickets.find((t) => t.work_started_at && t.completed_at) || list.data.tickets[0];
+  assert.ok(tk);
+
+  const tr = await api(`/api/tickets/${tk.id}/time-report`, { token: supervisorToken });
+  assert.equal(tr.status, 200);
+  assert.ok(tr.data.totals);
+  assert.ok(tr.data.totals.total_task_minutes >= 0);
+  assert.ok(tr.data.totals.travel_minutes >= 0);
+  assert.ok(tr.data.totals.at_client_overhead_minutes >= 0);
+  assert.ok(tr.data.totals.actual_work_minutes >= 0);
+  assert.ok(Array.isArray(tr.data.visits) && tr.data.visits.length >= 1);
 });
 
 
