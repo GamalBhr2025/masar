@@ -399,6 +399,7 @@ export function migrate(db) {
   ensureColumn(db, 'tickets', 'client_feedback', "TEXT DEFAULT ''");
   ensureColumn(db, 'tickets', 'client_signature', "TEXT DEFAULT ''");
   ensureColumn(db, 'tickets', 'signed_at', 'TEXT');
+  ensureColumn(db, 'tickets', 'leader_id', 'INTEGER REFERENCES employees(id) ON DELETE SET NULL');
   ensureColumn(db, 'clients', 'business_type', "TEXT DEFAULT ''");
   ensureColumn(db, 'registration_requests', 'business_type', "TEXT DEFAULT ''");
 

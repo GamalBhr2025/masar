@@ -40,7 +40,7 @@ async function api(path, { method = 'GET', token, body } = {}) {
 test('health v2 and login for admin/supervisor/agent', async () => {
   const health = await api('/api/health');
   assert.equal(health.status, 200);
-  assert.equal(health.data.version, '2.21.0');
+  assert.equal(health.data.version, '2.22.0');
 
   const a = await api('/api/auth/login', {
     method: 'POST',
@@ -1244,6 +1244,68 @@ test('v2.21.0: 4-part task time breakdown report (total, travel, at-client overh
   assert.ok(tr.data.totals.at_client_overhead_minutes >= 0);
   assert.ok(tr.data.totals.actual_work_minutes >= 0);
   assert.ok(Array.isArray(tr.data.visits) && tr.data.visits.length >= 1);
+});
+
+test('v2.22.0: task leader_id override for team spare parts, optional MySQL schema, and confirmed safe db-migrate', async () => {
+  // 1) Create multi-tech task with leader_id = 3
+  const tkRes = await api('/api/tickets', {
+    method: 'POST',
+    token: supervisorToken,
+    body: {
+      title: 'مهمة جماعية بقيادة محددة',
+      description: 'فحص مشترك مع قائد',
+      requester_name: 'عميل القائد',
+      assignee_id: 4,
+      leader_id: 3,
+      assistant_ids: [3],
+      expected_minutes: 90,
+    },
+  });
+  assert.equal(tkRes.status, 201);
+  assert.equal(tkRes.data.ticket.leader_id, 3);
+  assert.equal(tkRes.data.ticket.expected_minutes, 90);
+  const tid = tkRes.data.ticket.id;
+
+  // Dispatch part personally to tech 4
+  const inv = await api('/api/inventory', { token: supervisorToken });
+  const item = inv.data.items.find((i) => i.quantity >= 2);
+  const disp = await api(`/api/tickets/${tid}/parts`, {
+    method: 'POST',
+    token: supervisorToken,
+    body: { inventory_item_id: item.id, dispatched_qty: 2, assigned_to: 4 },
+  });
+  assert.equal(disp.status, 201);
+  const partId = disp.data.part_id;
+
+  // Leader (id=3) can record usage even though part was assigned to tech 4!
+  const leadUsage = await api(`/api/tickets/${tid}/parts/usage`, {
+    method: 'POST',
+    token: agentToken,
+    body: { usages: [{ part_id: partId, used_qty: 1 }] },
+  });
+  assert.equal(leadUsage.status, 200);
+  assert.equal(leadUsage.data.summary.total_used, 1);
+
+  // 2) Admin DB status + confirm-gated safe migration
+  const st = await api('/api/admin/db-status', { token: adminToken });
+  assert.equal(st.status, 200);
+  assert.equal(st.data.mysql_schema_available, true);
+  assert.equal(st.data.current_schema_version, '2.22.0');
+
+  const unconfirmed = await api('/api/admin/db-migrate', {
+    method: 'POST',
+    token: adminToken,
+    body: { confirm: false },
+  });
+  assert.equal(unconfirmed.status, 400);
+
+  const confirmed = await api('/api/admin/db-migrate', {
+    method: 'POST',
+    token: adminToken,
+    body: { confirm: true },
+  });
+  assert.equal(confirmed.status, 200);
+  assert.equal(confirmed.data.migrated, true);
 });
 
 

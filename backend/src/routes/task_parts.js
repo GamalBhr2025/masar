@@ -118,7 +118,7 @@ export function registerTaskPartsRoutes(router) {
   // Technician records actually used quantity from dispatched parts on this task
   router.post('/api/tickets/:id/parts/usage', requireAuth, async (ctx) => {
     const ticketId = Number(ctx.params.id);
-    const ticket = ctx.db.prepare('SELECT id, ticket_number FROM tickets WHERE id = ?').get(ticketId);
+    const ticket = ctx.db.prepare('SELECT id, ticket_number, leader_id, assignee_id FROM tickets WHERE id = ?').get(ticketId);
     if (!ticket) throw new HttpError(404, 'المهمة غير موجودة');
 
     const body = await readJsonBody(ctx.req);
@@ -128,6 +128,7 @@ export function registerTaskPartsRoutes(router) {
     }
 
     const isMgr = ctx.user.role === 'admin' || ctx.user.role === 'supervisor';
+    const isLeader = Number(ticket.leader_id || ticket.assignee_id || 0) === Number(ctx.user.id);
     for (const u of usages) {
       const partId = Number(u.part_id || u.id || 0);
       const part = ctx.db.prepare('SELECT * FROM task_spare_parts WHERE id = ? AND ticket_id = ?').get(partId, ticketId);
@@ -135,7 +136,7 @@ export function registerTaskPartsRoutes(router) {
       if (part.return_approved) {
         throw new HttpError(409, 'تم اعتماد وإغلاق عهدة هذه القطعة مسبقاً');
       }
-      if (!isMgr && part.assigned_to !== null && Number(part.assigned_to) !== Number(ctx.user.id)) {
+      if (!isMgr && !isLeader && part.assigned_to !== null && Number(part.assigned_to) !== Number(ctx.user.id)) {
         throw new HttpError(403, 'هذه القطعة عهدة شخصية لفني آخر');
       }
       const usedQty = Math.round(Number(u.used_qty ?? 0));

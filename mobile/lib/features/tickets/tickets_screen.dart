@@ -288,9 +288,11 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
   final _descCtrl = TextEditingController();
   final _requesterCtrl = TextEditingController();
   final _addressCtrl = TextEditingController();
+  final _expectedCtrl = TextEditingController(text: '60');
   String _category = 'دعم تقني';
   String _priority = 'medium';
   final List<int> _selectedTechIds = [];
+  int? _leaderId;
   final Map<int, TextEditingController> _subTitleCtrls = {};
   final Map<int, TextEditingController> _subItemsCtrls = {};
   LatLng? _pickedLocation;
@@ -307,6 +309,7 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
     _descCtrl.dispose();
     _requesterCtrl.dispose();
     _addressCtrl.dispose();
+    _expectedCtrl.dispose();
     for (final c in _subTitleCtrls.values) {
       c.dispose();
     }
@@ -353,7 +356,9 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
         'client_lng': _pickedLocation?.longitude,
         'category': _category,
         'priority': _priority,
+        'expected_minutes': int.tryParse(_expectedCtrl.text.trim()) ?? 60,
         'assignee_id': primaryId,
+        'leader_id': (_leaderId != null && _selectedTechIds.contains(_leaderId)) ? _leaderId : primaryId,
         'assistant_ids': assistantIds,
         if (subtasks.isNotEmpty) 'subtasks': subtasks,
       });
@@ -458,6 +463,26 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
                   ),
                 ],
               ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _expectedCtrl,
+                keyboardType: TextInputType.number,
+                textDirection: TextDirection.ltr,
+                decoration: const InputDecoration(
+                  labelText: 'الوقت المتوقع للمهمة (بالدقائق)',
+                  prefixIcon: Icon(Icons.timer_outlined),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                children: [30, 60, 90, 120, 180]
+                    .map((m) => ActionChip(
+                          label: Text(m >= 60 ? '${m ~/ 60} س${m % 60 > 0 ? " ${m % 60} د" : ""}' : '$m د'),
+                          onPressed: () => setState(() => _expectedCtrl.text = '$m'),
+                        ))
+                    .toList(),
+              ),
               if (selectableEmps.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Row(
@@ -472,10 +497,12 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
                         setState(() {
                           if (_selectedTechIds.length == selectableEmps.length) {
                             _selectedTechIds.clear();
+                            _leaderId = null;
                           } else {
                             _selectedTechIds
                               ..clear()
                               ..addAll(selectableEmps.map((e) => e.id));
+                            _leaderId ??= _selectedTechIds.first;
                           }
                         });
                       },
@@ -490,23 +517,45 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
                   runSpacing: 6,
                   children: selectableEmps.map((e) {
                     final selected = _selectedTechIds.contains(e.id);
-                    final isPrimary = selected && _selectedTechIds.first == e.id;
+                    final isLeader = selected && ((_leaderId ?? _selectedTechIds.first) == e.id);
                     return FilterChip(
                       selected: selected,
                       avatar: EmployeeAvatar(name: e.fullName, hexColor: e.avatarColor, radius: 11),
-                      label: Text(isPrimary ? '${e.fullName} (أساسي)' : e.fullName),
+                      label: Text(isLeader ? '${e.fullName} (قائد)' : e.fullName),
                       onSelected: (v) {
                         setState(() {
                           if (v) {
                             if (!_selectedTechIds.contains(e.id)) _selectedTechIds.add(e.id);
+                            _leaderId ??= e.id;
                           } else {
                             _selectedTechIds.remove(e.id);
+                            if (_leaderId == e.id) {
+                              _leaderId = _selectedTechIds.isNotEmpty ? _selectedTechIds.first : null;
+                            }
                           }
                         });
                       },
                     );
                   }).toList(),
                 ),
+                if (_selectedTechIds.length > 1) ...[
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<int>(
+                    initialValue: _selectedTechIds.contains(_leaderId) ? _leaderId : _selectedTechIds.first,
+                    decoration: const InputDecoration(
+                      labelText: 'قائد المهمة (المسؤول عن التقرير وقطع الغيار)',
+                      prefixIcon: Icon(Icons.star_outline_rounded),
+                    ),
+                    items: _selectedTechIds.map((tid) {
+                      final emp = selectableEmps.where((e) => e.id == tid).firstOrNull;
+                      return DropdownMenuItem<int>(
+                        value: tid,
+                        child: Text(emp?.fullName ?? '#$tid'),
+                      );
+                    }).toList(),
+                    onChanged: (v) => setState(() => _leaderId = v),
+                  ),
+                ],
                 if (_selectedTechIds.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   const Text(

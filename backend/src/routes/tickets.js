@@ -267,6 +267,7 @@ export function registerTicketRoutes(router) {
     const last = ctx.db.prepare('SELECT COALESCE(MAX(id), 0) AS max_id FROM tickets').get();
     const ticketNumber = `TK-${2041 + Number(last.max_id)}`;
     const assigneeId = body.assignee_id ? Number(body.assignee_id) : null;
+    const leaderId = body.leader_id ? Number(body.leader_id) : assigneeId;
     const supervisorId = body.supervisor_id ? Number(body.supervisor_id) : ctx.user.id;
     const assistantIds = Array.isArray(body.assistant_ids)
       ? body.assistant_ids.map(Number).filter((n) => !Number.isNaN(n))
@@ -278,9 +279,9 @@ export function registerTicketRoutes(router) {
         INSERT INTO tickets
           (ticket_number, title, description, category, priority, status, field_status,
            requester_name, requester_contact, client_address, client_lat, client_lng,
-           department_id, supervisor_id, assignee_id, assistant_ids_json, expected_minutes,
+           department_id, supervisor_id, assignee_id, leader_id, assistant_ids_json, expected_minutes,
            created_by, sla_response_due_at, sla_resolve_due_at, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 'open', 'assigned', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, 'open', 'assigned', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         ticketNumber,
@@ -296,6 +297,7 @@ export function registerTicketRoutes(router) {
         body.department_id ? Number(body.department_id) : ctx.user.department_id,
         supervisorId,
         assigneeId,
+        leaderId,
         JSON.stringify(assistantIds),
         expectedMinutes,
         ctx.user.id,
