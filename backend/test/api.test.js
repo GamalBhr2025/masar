@@ -40,7 +40,7 @@ async function api(path, { method = 'GET', token, body } = {}) {
 test('health v2 and login for admin/supervisor/agent', async () => {
   const health = await api('/api/health');
   assert.equal(health.status, 200);
-  assert.equal(health.data.version, '2.18.0');
+  assert.equal(health.data.version, '2.19.0');
 
   const a = await api('/api/auth/login', {
     method: 'POST',
@@ -214,7 +214,7 @@ test('internal department requests and transfer between departments', async () =
 test('per-employee permission toggle grants view_map dynamically', async () => {
   const defs = await api('/api/permissions/definitions', { token: adminToken });
   assert.equal(defs.status, 200);
-  assert.equal(defs.data.permissions.length, 13);
+  assert.equal(defs.data.permissions.length, 14);
 
   const updated = await api('/api/employees/3/permissions', {
     method: 'PUT',
@@ -1090,6 +1090,80 @@ test('v2.18.0: smart Arabic AI help assistant with current_screen context and ro
   assert.equal(q3.data.target_screen, 'license');
   assert.equal(q3.data.can_access, true);
   assert.ok(q3.data.navigate_label);
+});
+
+test('v2.19.0: client business_type & branch managers, monitor reports, theme limits, receipt 57-79mm, sticker, and PWA', async () => {
+  // 1) Client registration with business_type, branch coords & manager
+  const reg = await api('/api/auth/register-request', {
+    method: 'POST',
+    body: {
+      account_type: 'client',
+      full_name: 'طارق السيد',
+      email: 'tariq.cafe@test.local',
+      password: 'Password123',
+      phone: '01099990001',
+      company_name: 'كافيه النيل',
+      business_type: 'مطعم / كافيه',
+      branches: [
+        { name: 'فرع الزمالك', address: 'شارع 26 يوليو', lat: 30.061, lng: 31.219, manager_name: 'أحمد سامي', manager_phone: '01011112222' },
+      ],
+    },
+  });
+  assert.equal(reg.status, 201);
+  assert.equal(reg.data.request.business_type, 'مطعم / كافيه');
+
+  // 2) Monitor overview + report submission
+  const mon0 = await api('/api/monitor/overview', { token: adminToken });
+  assert.equal(mon0.status, 200);
+  assert.ok(mon0.data.orders.length >= 1);
+  const firstTicket = mon0.data.orders[0];
+
+  const monRep = await api('/api/monitor/reports', {
+    method: 'POST',
+    token: adminToken,
+    body: { ticket_id: firstTicket.id, severity: 'warning', category: 'delay', summary: 'تأخر بسيط في الرد على العميل' },
+  });
+  assert.equal(monRep.status, 201);
+  assert.ok(monRep.data.notified_managers >= 1);
+
+  // Regular agent without monitor_all_orders is blocked (403)
+  const monBlocked = await api('/api/monitor/overview', { token: agentToken });
+  assert.equal(monBlocked.status, 403);
+
+  // 3) Theme presets with admin limits
+  const savedTheme = await api('/api/ui/themes', {
+    method: 'PUT',
+    token: adminToken,
+    body: { default_theme: 'blue', allowed_themes: ['teal', 'blue'], allow_user_switch: true },
+  });
+  assert.equal(savedTheme.status, 200);
+  assert.equal(savedTheme.data.config.default_theme, 'blue');
+  assert.deepEqual(savedTheme.data.config.allowed_themes, ['teal', 'blue']);
+
+  const gotThemes = await api('/api/ui/themes');
+  assert.equal(gotThemes.status, 200);
+  assert.equal(gotThemes.data.presets.length, 4);
+
+  // 4) Thermal receipt HTML (57mm - 79mm)
+  const rcpRes = await fetch(`${baseUrl}/api/tickets/${firstTicket.id}/receipt-html?width_mm=72`);
+  assert.equal(rcpRes.status, 200);
+  const rcpHtml = await rcpRes.text();
+  assert.ok(rcpHtml.includes('72mm'));
+  assert.ok(rcpHtml.includes(firstTicket.ticket_number));
+
+  // 5) Printable sticker HTML
+  const stkRes = await fetch(`${baseUrl}/api/tickets/${firstTicket.id}/sticker-html?w=60&h=40&support_phone=01000000000`);
+  assert.equal(stkRes.status, 200);
+  const stkHtml = await stkRes.text();
+  assert.ok(stkHtml.includes('60×40mm'));
+  assert.ok(stkHtml.includes('01000000000'));
+
+  // 6) PWA routes (/app, /manifest.webmanifest, /sw.js)
+  const appRes = await fetch(`${baseUrl}/app`);
+  assert.equal(appRes.status, 200);
+  assert.ok((await appRes.text()).includes('PWA v2.19'));
+  assert.equal((await fetch(`${baseUrl}/manifest.webmanifest`)).status, 200);
+  assert.equal((await fetch(`${baseUrl}/sw.js`)).status, 200);
 });
 
 

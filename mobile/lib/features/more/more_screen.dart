@@ -8,12 +8,15 @@ import '../employees/employees_screen.dart';
 import '../evaluations/evaluations_screen.dart';
 import '../help/help_assistant_screen.dart';
 import '../inventory/inventory_screen.dart';
+import '../monitor/monitor_screen.dart';
 import '../notifications/notifications_screen.dart';
 import '../permissions/permissions_screen.dart';
 import '../auth/registration_requests_screen.dart';
 import '../settings/license_screen.dart';
 import '../settings/storage_backup_screen.dart';
+import '../settings/theme_presets_screen.dart';
 import '../settings/ui_settings_screen.dart';
+import '../sticker/sticker_screen.dart';
 
 class MoreScreen extends StatelessWidget {
   final MasarApiClient api;
@@ -215,6 +218,38 @@ class MoreScreen extends StatelessWidget {
                 currentScreenKey: 'license',
               ),
             ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (isMgr || currentUser.can('monitor_all_orders')) ...[
+          _MenuCard(
+            icon: Icons.fact_check_outlined,
+            color: AppColors.danger,
+            title: 'مراقب الطلبات والجودة',
+            subtitle: 'مراجعة كل طلبات العملاء والمهام وإرسال تنبيهات للمديرين',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => MonitorScreen(api: api, currentUser: currentUser)),
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+        _MenuCard(
+          icon: Icons.label_outline_rounded,
+          color: AppColors.secondary,
+          title: 'تصميم ملصق وإيصال حراري',
+          subtitle: 'طباعة استيكر مخصص أو إيصال عملاء (5.7–7.9 سم)',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const StickerAndReceiptScreen()),
+          ),
+        ),
+        const SizedBox(height: 10),
+        _MenuCard(
+          icon: Icons.palette_outlined,
+          color: AppColors.purple,
+          title: 'قوالب تصميم الشاشات',
+          subtitle: 'اختيار قالب التصميم أو تحديد القوالب المسموحة للإدارة',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => ThemePresetsScreen(api: api, currentUser: currentUser)),
           ),
         ),
         const SizedBox(height: 10),

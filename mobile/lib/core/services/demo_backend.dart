@@ -2634,5 +2634,68 @@ class MasarDemoBackend {
     // Handled natively by HelpAssistantScreen's embedded offline Arabic AI engine.
     return {};
   }
+
+  // v2.19.0: Orders Monitor & Theme Config
+  Map<String, dynamic> _themeCfg = {
+    'default_theme': 'teal',
+    'allowed_themes': ['teal', 'blue', 'dark', 'amber'],
+    'allow_user_switch': true,
+  };
+  final List<Map<String, dynamic>> _monitorReports = [];
+
+  Map<String, dynamic> getMonitorOverview() {
+    final orders = _tickets.map((t) {
+      final isDone = t['status'] == 'resolved' || t['status'] == 'closed';
+      return {
+        ...t,
+        'is_overdue': !isDone && t['priority'] == 'critical',
+        'is_unassigned': !isDone && t['assignee_id'] == null,
+      };
+    }).toList();
+    return {
+      'summary': {
+        'total': orders.length,
+        'overdue': orders.where((o) => o['is_overdue'] == true).length,
+        'unassigned': orders.where((o) => o['is_unassigned'] == true).length,
+        'reports_count': _monitorReports.length,
+      },
+      'orders': orders,
+      'reports': _monitorReports,
+    };
+  }
+
+  Map<String, dynamic> createMonitorReport({
+    required int ticketId,
+    required String summary,
+    String severity = 'warning',
+    String category = 'delay',
+  }) {
+    final t = _tickets.where((x) => x['id'] == ticketId).firstOrNull;
+    _monitorReports.insert(0, {
+      'id': _monitorReports.length + 1,
+      'ticket_id': ticketId,
+      'ticket_number': t?['ticket_number'] ?? '',
+      'severity': severity,
+      'category': category,
+      'summary': summary,
+      'reporter_name': currentUser?.fullName ?? 'مراقب الطلبات',
+    });
+    return {'message': 'تم إرسال تقرير المراقبة وتنبيه المديرين (تجريبي)'};
+  }
+
+  Map<String, dynamic> getThemeConfig() => {'config': _themeCfg};
+
+  Map<String, dynamic> saveThemeConfig({
+    required String defaultTheme,
+    required List<String> allowedThemes,
+    required bool allowUserSwitch,
+  }) {
+    _themeCfg = {
+      'default_theme': defaultTheme,
+      'allowed_themes': allowedThemes,
+      'allow_user_switch': allowUserSwitch,
+    };
+    return {'config': _themeCfg, 'message': 'تم حفظ إعدادات قوالب التصميم بنجاح'};
+  }
 }
 

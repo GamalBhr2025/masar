@@ -12,6 +12,8 @@ import { registerInternalRequestRoutes } from './routes/requests.js';
 import { registerClientRoutes } from './routes/client.js';
 import { registerExtrasRoutes } from './routes/extras.js';
 import { registerHelpRoutes } from './routes/help.js';
+import { registerV219Routes } from './routes/v219.js';
+import { registerPwaRoutes } from './routes/pwa.js';
 import { requireAuth, requireRoles } from './middleware/auth.js';
 import { hashPassword } from './utils/crypto.js';
 import { getLicenseStatus, saveLicenseKey } from './utils/license.js';
@@ -47,7 +49,7 @@ export function createApp({ dbPath, seed = process.env.SEED_DEMO !== 'false' } =
       status: 'ok',
       service: 'masar-api',
       name: lic.company_name || 'مسار',
-      version: '2.18.0',
+      version: '2.19.0',
       license_valid: lic.valid,
       read_only: lic.read_only,
       timestamp: new Date().toISOString(),
@@ -78,6 +80,8 @@ export function createApp({ dbPath, seed = process.env.SEED_DEMO !== 'false' } =
   registerClientRoutes(router);
   registerExtrasRoutes(router);
   registerHelpRoutes(router);
+  registerV219Routes(router);
+  registerPwaRoutes(router);
 
   const server = http.createServer(async (req, res) => {
     setCorsHeaders(res);
@@ -100,7 +104,12 @@ export function createApp({ dbPath, seed = process.env.SEED_DEMO !== 'false' } =
     const isPublicBrowserPath =
       url.pathname === '/api/health' ||
       url.pathname === '/dashboard' ||
-      url.pathname.endsWith('/report-html');
+      url.pathname === '/app' ||
+      url.pathname === '/manifest.webmanifest' ||
+      url.pathname === '/sw.js' ||
+      url.pathname.endsWith('/report-html') ||
+      url.pathname.endsWith('/receipt-html') ||
+      url.pathname.endsWith('/sticker-html');
     if (requiredAppKey && !isPublicBrowserPath) {
       const providedKey = req.headers['x-masar-app-key'];
       if (providedKey !== requiredAppKey) {

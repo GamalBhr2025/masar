@@ -399,8 +399,20 @@ export function migrate(db) {
   ensureColumn(db, 'tickets', 'client_feedback', "TEXT DEFAULT ''");
   ensureColumn(db, 'tickets', 'client_signature', "TEXT DEFAULT ''");
   ensureColumn(db, 'tickets', 'signed_at', 'TEXT');
+  ensureColumn(db, 'clients', 'business_type', "TEXT DEFAULT ''");
+  ensureColumn(db, 'registration_requests', 'business_type', "TEXT DEFAULT ''");
 
   db.exec(`
+    CREATE TABLE IF NOT EXISTS monitor_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+      reporter_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      category TEXT NOT NULL DEFAULT 'review',
+      severity TEXT NOT NULL DEFAULT 'normal',
+      summary TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS device_tokens (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,

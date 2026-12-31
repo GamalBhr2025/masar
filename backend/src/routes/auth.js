@@ -38,6 +38,7 @@ export function registerAuthRoutes(router) {
     const now = nowIso();
     const accountType = body.account_type === 'client' ? 'client' : 'employee';
     const companyName = String(body.company_name || '').trim();
+    const businessType = String(body.business_type || '').trim();
     const branches = Array.isArray(body.branches) ? body.branches : [];
     const contacts = Array.isArray(body.contacts) ? body.contacts : [];
     const branchCount = Math.max(branches.length, Number(body.branch_count || 0));
@@ -46,8 +47,8 @@ export function registerAuthRoutes(router) {
       .prepare(`
         INSERT INTO registration_requests
           (full_name, email, phone, password_hash, job_title, requested_department_id,
-           account_type, company_name, branch_count, branches_json, contacts_json, note, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+           account_type, company_name, business_type, branch_count, branches_json, contacts_json, note, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
       `)
       .run(
         fullName,
@@ -58,6 +59,7 @@ export function registerAuthRoutes(router) {
         body.requested_department_id ? Number(body.requested_department_id) : null,
         accountType,
         companyName,
+        businessType,
         branchCount,
         JSON.stringify(branches),
         JSON.stringify(contacts),
@@ -74,7 +76,7 @@ export function registerAuthRoutes(router) {
           ? 'طلب تسجيل عميل جديد بانتظار موافقتك'
           : 'طلب تسجيل حساب جديد بانتظار موافقتك',
         body: accountType === 'client' && companyName
-          ? `${companyName} — ${fullName} (${branchCount} فروع)`
+          ? `${companyName}${businessType ? ` (${businessType})` : ''} — ${fullName} (${branchCount} فروع)`
           : `${fullName} (${email})`,
         kind: 'info',
         referenceId: newId,
@@ -84,7 +86,7 @@ export function registerAuthRoutes(router) {
     const reqRow = ctx.db
       .prepare(`
         SELECT r.id, r.full_name, r.email, r.phone, r.job_title, r.requested_department_id,
-               r.account_type, r.company_name, r.branch_count, r.branches_json, r.contacts_json,
+               r.account_type, r.company_name, r.business_type, r.branch_count, r.branches_json, r.contacts_json,
                d.name AS requested_department_name, r.note, r.status, r.created_at
         FROM registration_requests r
         LEFT JOIN departments d ON d.id = r.requested_department_id
@@ -104,7 +106,7 @@ export function registerAuthRoutes(router) {
     const requests = ctx.db
       .prepare(`
         SELECT r.id, r.full_name, r.email, r.phone, r.job_title, r.requested_department_id,
-               r.account_type, r.company_name, r.branch_count, r.branches_json, r.contacts_json,
+               r.account_type, r.company_name, r.business_type, r.branch_count, r.branches_json, r.contacts_json,
                d.name AS requested_department_name, r.note, r.status,
                r.reviewed_by, rv.full_name AS reviewer_name, r.review_note,
                r.created_at, r.reviewed_at
@@ -197,8 +199,14 @@ export function registerAuthRoutes(router) {
     const empId = Number(empInfo.lastInsertRowid);
     if (isClient) {
       const cInfo = ctx.db
-        .prepare('INSERT INTO clients (employee_id, company_name, branch_count, created_at) VALUES (?, ?, ?, ?)')
-        .run(empId, reqRow.company_name || reqRow.full_name, Math.max(1, Number(reqRow.branch_count || 1)), now);
+        .prepare('INSERT INTO clients (employee_id, company_name, business_type, branch_count, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(
+          empId,
+          reqRow.company_name || reqRow.full_name,
+          String(reqRow.business_type || '').trim(),
+          Math.max(1, Number(reqRow.branch_count || 1)),
+          now
+        );
       const clientId = Number(cInfo.lastInsertRowid);
       let branches = [];
       let contacts = [];
@@ -206,9 +214,17 @@ export function registerAuthRoutes(router) {
       try { contacts = JSON.parse(reqRow.contacts_json || '[]'); } catch { contacts = []; }
       for (const b of branches) {
         if (!b || !String(b.name || '').trim()) continue;
-        ctx.db
+        const brInfo = ctx.db
           .prepare('INSERT INTO client_branches (client_id, name, address, lat, lng, created_at) VALUES (?, ?, ?, ?, ?, ?)')
           .run(clientId, String(b.name).trim(), String(b.address || '').trim(), b.lat ?? null, b.lng ?? null, now);
+        const branchId = Number(brInfo.lastInsertRowid);
+        const mgrName = String(b.manager_name || '').trim();
+        const mgrPhone = String(b.manager_phone || '').trim();
+        if (mgrName) {
+          ctx.db
+            .prepare('INSERT INTO client_contacts (client_id, branch_id, full_name, phone, role_label, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+            .run(clientId, branchId, mgrName, mgrPhone, `مسؤول ${String(b.name).trim()}`, now);
+        }
       }
       for (const c of contacts) {
         if (!c || !String(c.full_name || '').trim()) continue;

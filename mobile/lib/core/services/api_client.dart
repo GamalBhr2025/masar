@@ -1011,5 +1011,57 @@ class MasarApiClient {
       'current_screen': currentScreen,
     });
   }
+
+  // v2.19.0: Orders Monitor & Theme Presets
+  Future<Map<String, dynamic>> getMonitorOverview() async {
+    if (_demo != null) return _demo!.getMonitorOverview();
+    return _request('GET', '/api/monitor/overview');
+  }
+
+  Future<Map<String, dynamic>> createMonitorReport({
+    required int ticketId,
+    required String summary,
+    String severity = 'warning',
+    String category = 'delay',
+  }) async {
+    if (_demo != null) {
+      return _demo!.createMonitorReport(
+        ticketId: ticketId,
+        summary: summary,
+        severity: severity,
+        category: category,
+      );
+    }
+    return _request('POST', '/api/monitor/reports', body: {
+      'ticket_id': ticketId,
+      'summary': summary,
+      'severity': severity,
+      'category': category,
+    });
+  }
+
+  Future<Map<String, dynamic>> getThemeConfig() async {
+    if (_demo != null) return _demo!.getThemeConfig();
+    return _request('GET', '/api/ui/themes');
+  }
+
+  Future<Map<String, dynamic>> saveThemeConfig({
+    required String defaultTheme,
+    required List<String> allowedThemes,
+    required bool allowUserSwitch,
+  }) async {
+    if (_demo != null) {
+      return _demo!.saveThemeConfig(
+        defaultTheme: defaultTheme,
+        allowedThemes: allowedThemes,
+        allowUserSwitch: allowUserSwitch,
+      );
+    }
+    return _request('PUT', '/api/ui/themes', body: {
+      'default_theme': defaultTheme,
+      'allowed_themes': allowedThemes,
+      'allow_user_switch': allowUserSwitch,
+    });
+  }
 }
 

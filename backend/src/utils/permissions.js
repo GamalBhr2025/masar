@@ -12,6 +12,7 @@ export const PERMISSION_DEFINITIONS = [
   { key: 'approve_leaves', label: 'اعتماد ورفض طلبات الإجازة', group: 'الحضور' },
   { key: 'manage_employees', label: 'إضافة وتعديل بيانات الموظفين', group: 'الإدارة' },
   { key: 'manage_permissions', label: 'تعديل صلاحيات الموظفين', group: 'الإدارة' },
+  { key: 'monitor_all_orders', label: 'مراقبة ومراجعة جميع الطلبات والمهام وإرسال تقارير للمديرين', group: 'المراقبة' },
 ];
 
 export const ALL_PERMISSION_KEYS = PERMISSION_DEFINITIONS.map((p) => p.key);
@@ -35,6 +36,7 @@ export function defaultPermissionsForRole(role) {
       approve_leaves: true,
       manage_employees: true,
       manage_permissions: false,
+      monitor_all_orders: true,
     };
   }
   return {
@@ -51,6 +53,7 @@ export function defaultPermissionsForRole(role) {
     approve_leaves: false,
     manage_employees: false,
     manage_permissions: false,
+    monitor_all_orders: false,
   };
 }
 

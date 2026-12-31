@@ -71,6 +71,17 @@ class _LoginScreenState extends State<LoginScreen> {
     final companyCtrl = TextEditingController();
     final branchCountCtrl = TextEditingController(text: '1');
     final noteCtrl = TextEditingController();
+    String businessType = 'مطعم / كافيه';
+    final List<Map<String, dynamic>> branches = [
+      {
+        'name': TextEditingController(text: 'الفرع الرئيسي'),
+        'address': TextEditingController(),
+        'manager_name': TextEditingController(),
+        'manager_phone': TextEditingController(),
+        'lat': TextEditingController(),
+        'lng': TextEditingController(),
+      },
+    ];
     String accountType = 'employee';
     widget.api.setBaseUrl(_serverCtrl.text);
     final depts = await widget.api.getPublicDepartments();
@@ -122,12 +133,90 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 8),
                   TextField(controller: companyCtrl, decoration: const InputDecoration(labelText: 'اسم المكان / الشركة *')),
                   const SizedBox(height: 8),
-                  TextField(
-                    controller: branchCountCtrl,
-                    keyboardType: TextInputType.number,
-                    textDirection: TextDirection.ltr,
-                    decoration: const InputDecoration(labelText: 'عدد الفروع'),
+                  DropdownButtonFormField<String>(
+                    initialValue: businessType,
+                    decoration: const InputDecoration(labelText: 'نوع النشاط *'),
+                    items: const [
+                      DropdownMenuItem(value: 'مطعم / كافيه', child: Text('مطعم / كافيه')),
+                      DropdownMenuItem(value: 'صيدلية / عيادة', child: Text('صيدلية / عيادة')),
+                      DropdownMenuItem(value: 'متجر / مول', child: Text('متجر / مول')),
+                      DropdownMenuItem(value: 'مكتب / شركة', child: Text('مكتب / شركة')),
+                      DropdownMenuItem(value: 'مصنع / مخزن', child: Text('مصنع / مخزن')),
+                      DropdownMenuItem(value: 'نشاط آخر', child: Text('نشاط آخر')),
+                    ],
+                    onChanged: (v) => setS(() => businessType = v ?? 'مطعم / كافيه'),
                   ),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('الفروع والمسؤولين (${branches.length})', style: const TextStyle(fontWeight: FontWeight.w800)),
+                      TextButton.icon(
+                        onPressed: () => setS(() {
+                          branches.add({
+                            'name': TextEditingController(),
+                            'address': TextEditingController(),
+                            'manager_name': TextEditingController(),
+                            'manager_phone': TextEditingController(),
+                            'lat': TextEditingController(),
+                            'lng': TextEditingController(),
+                          });
+                          branchCountCtrl.text = '${branches.length}';
+                        }),
+                        icon: const Icon(Icons.add_business_rounded, size: 18),
+                        label: const Text('إضافة فرع'),
+                      ),
+                    ],
+                  ),
+                  ...branches.asMap().entries.map((entry) {
+                    final idx = entry.key;
+                    final b = entry.value;
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text('فرع #${idx + 1}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                                ),
+                                if (branches.length > 1)
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => setS(() {
+                                      branches.removeAt(idx);
+                                      branchCountCtrl.text = '${branches.length}';
+                                    }),
+                                    icon: const Icon(Icons.delete_outline, color: AppColors.danger, size: 18),
+                                  ),
+                              ],
+                            ),
+                            TextField(controller: b['name'] as TextEditingController, decoration: const InputDecoration(labelText: 'اسم الفرع *')),
+                            const SizedBox(height: 6),
+                            TextField(controller: b['address'] as TextEditingController, decoration: const InputDecoration(labelText: 'عنوان الفرع كتابياً')),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Expanded(child: TextField(controller: b['manager_name'] as TextEditingController, decoration: const InputDecoration(labelText: 'مسؤول الفرع'))),
+                                const SizedBox(width: 6),
+                                Expanded(child: TextField(controller: b['manager_phone'] as TextEditingController, textDirection: TextDirection.ltr, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'هاتف المسؤول'))),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Expanded(child: TextField(controller: b['lat'] as TextEditingController, textDirection: TextDirection.ltr, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'خط العرض (اختياري)'))),
+                                const SizedBox(width: 6),
+                                Expanded(child: TextField(controller: b['lng'] as TextEditingController, textDirection: TextDirection.ltr, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'خط الطول (اختياري)'))),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
                 ],
                 const SizedBox(height: 8),
                 TextField(
@@ -169,9 +258,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   controller: noteCtrl,
                   maxLines: 2,
                   decoration: InputDecoration(
-                    labelText: accountType == 'client'
-                        ? 'أسماء الفروع والمسؤولين (اختياري)'
-                        : 'ملاحظة للإدارة (اختياري)',
+                    labelText: accountType == 'client' ? 'ملاحظات إضافية (اختياري)' : 'ملاحظة للإدارة (اختياري)',
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -187,10 +274,26 @@ class _LoginScreenState extends State<LoginScreen> {
                           }
                           setS(() => submitting = true);
                           try {
+                            final branchPayload = accountType == 'client'
+                                ? branches
+                                    .map((b) => {
+                                          'name': (b['name'] as TextEditingController).text.trim(),
+                                          'address': (b['address'] as TextEditingController).text.trim(),
+                                          'manager_name': (b['manager_name'] as TextEditingController).text.trim(),
+                                          'manager_phone': (b['manager_phone'] as TextEditingController).text.trim(),
+                                          'lat': double.tryParse((b['lat'] as TextEditingController).text.trim()),
+                                          'lng': double.tryParse((b['lng'] as TextEditingController).text.trim()),
+                                        })
+                                    .where((b) => (b['name'] as String).isNotEmpty)
+                                    .toList()
+                                : <Map<String, dynamic>>[];
+
                             final msg = await widget.api.submitRegistrationRequest({
                               'account_type': accountType,
                               'company_name': companyCtrl.text.trim(),
-                              'branch_count': int.tryParse(branchCountCtrl.text) ?? 1,
+                              'business_type': accountType == 'client' ? businessType : '',
+                              'branch_count': branchPayload.isEmpty ? (int.tryParse(branchCountCtrl.text) ?? 1) : branchPayload.length,
+                              'branches': branchPayload,
                               'full_name': nameCtrl.text.trim(),
                               'email': emailCtrl.text.trim(),
                               'phone': phoneCtrl.text.trim(),

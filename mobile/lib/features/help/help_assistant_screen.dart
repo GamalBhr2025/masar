@@ -3,6 +3,7 @@ import '../../core/models/models.dart';
 import '../../core/services/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../../core/widgets/voice_input_button.dart';
 
 class _GuideCallout {
   final int num;
@@ -553,6 +554,7 @@ class _HelpAssistantScreenState extends State<HelpAssistantScreen> {
                 decoration: InputDecoration(
                   hintText: 'اكتب سؤالك بالعربي أو بالعامية (مثال: فين جدول الإجازات؟)',
                   prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: VoiceInputButton(controller: _queryCtrl, onSubmitted: _ask),
                   filled: true,
                   fillColor: Colors.white,
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
