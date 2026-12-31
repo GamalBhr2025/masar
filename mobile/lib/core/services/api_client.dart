@@ -1000,5 +1000,16 @@ class MasarApiClient {
     if (_demo != null) return _demo!.createAdminBackup();
     return _request('POST', '/api/admin/backup');
   }
+
+  // v2.18.0: Smart Arabic AI Help Assistant
+  Future<Map<String, dynamic>> askHelp(String question, {String currentScreen = ''}) async {
+    if (_demo != null) {
+      return _demo!.askHelp(question, currentScreen: currentScreen);
+    }
+    return _request('POST', '/api/help/ask', body: {
+      'question': question,
+      'current_screen': currentScreen,
+    });
+  }
 }
 

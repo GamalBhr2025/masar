@@ -3,6 +3,7 @@ import '../../core/models/models.dart';
 import '../../core/services/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../help/help_assistant_screen.dart';
 
 class ClientHomeScreen extends StatefulWidget {
   final MasarApiClient api;
@@ -272,6 +273,22 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
       appBar: AppBar(
         title: Text(_companyName.isEmpty ? 'بوابة العملاء — مسار' : 'مسار العملاء — $_companyName'),
         actions: [
+          IconButton(
+            tooltip: 'المساعد الذكي والدليل المصوّر',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => HelpAssistantScreen(
+                  api: widget.api,
+                  currentUser: widget.currentUser,
+                  currentScreenKey: 'client',
+                  onNavigateScreen: (screenKey) {
+                    if (screenKey == 'client') setState(() => _tab = 0);
+                  },
+                ),
+              ),
+            ),
+            icon: const Icon(Icons.help_outline_rounded),
+          ),
           IconButton(onPressed: _load, icon: const Icon(Icons.refresh_rounded)),
           IconButton(
             tooltip: 'تسجيل الخروج',

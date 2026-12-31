@@ -6,6 +6,7 @@ import '../../core/widgets/common_widgets.dart';
 import '../departments/departments_screen.dart';
 import '../employees/employees_screen.dart';
 import '../evaluations/evaluations_screen.dart';
+import '../help/help_assistant_screen.dart';
 import '../inventory/inventory_screen.dart';
 import '../notifications/notifications_screen.dart';
 import '../permissions/permissions_screen.dart';
@@ -201,6 +202,22 @@ class MoreScreen extends StatelessWidget {
           ),
           const SizedBox(height: 10),
         ],
+        _MenuCard(
+          icon: Icons.auto_awesome_rounded,
+          color: AppColors.primary,
+          title: 'المساعد الذكي والدليل المصوّر',
+          subtitle: 'ابحث واسأل AI عن أي شاشة أو ميزة مع شرح بالأرقام',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => HelpAssistantScreen(
+                api: api,
+                currentUser: currentUser,
+                currentScreenKey: 'license',
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
         _MenuCard(
           icon: Icons.notifications_outlined,
           color: AppColors.info,

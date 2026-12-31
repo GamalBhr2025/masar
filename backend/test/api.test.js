@@ -40,7 +40,7 @@ async function api(path, { method = 'GET', token, body } = {}) {
 test('health v2 and login for admin/supervisor/agent', async () => {
   const health = await api('/api/health');
   assert.equal(health.status, 200);
-  assert.equal(health.data.version, '2.17.0');
+  assert.equal(health.data.version, '2.18.0');
 
   const a = await api('/api/auth/login', {
     method: 'POST',
@@ -1050,6 +1050,46 @@ test('v2.17.0: device tokens, inventory, client sign-and-rate, report HTML, CSV 
   const dashHtml = await dashRes.text();
   assert.ok(dashHtml.includes('لوحة تحكم مسار'));
   assert.ok(dashHtml.includes('SP-TEST-01'));
+});
+
+test('v2.18.0: smart Arabic AI help assistant with current_screen context and role permission check', async () => {
+  const topics = await api('/api/help/topics', { token: agentToken });
+  assert.equal(topics.status, 200);
+  assert.ok(topics.data.topics.length >= 14);
+  assert.ok(topics.data.suggestions.length >= 3);
+
+  // Colloquial Egyptian question about outside-zone attendance
+  const q1 = await api('/api/help/ask', {
+    method: 'POST',
+    token: agentToken,
+    body: { question: 'إزاي أسجل حضور من بره الشركة؟', current_screen: 'attendance' },
+  });
+  assert.equal(q1.status, 200);
+  assert.equal(q1.data.target_screen, 'attendance');
+  assert.equal(q1.data.can_access, true);
+  assert.ok(q1.data.navigate_label);
+
+  // Agent asks about admin-only license/settings -> permission-aware answer
+  const q2 = await api('/api/help/ask', {
+    method: 'POST',
+    token: agentToken,
+    body: { question: 'فين أفعّل الرخصة وكود الاشتراك؟', current_screen: 'dashboard' },
+  });
+  assert.equal(q2.status, 200);
+  assert.equal(q2.data.target_screen, 'license');
+  assert.equal(q2.data.can_access, false);
+  assert.equal(q2.data.navigate_label, null);
+
+  // Admin asks the same question -> allowed + direct navigation label
+  const q3 = await api('/api/help/ask', {
+    method: 'POST',
+    token: adminToken,
+    body: { question: 'فين أفعّل الرخصة وكود الاشتراك؟', current_screen: 'dashboard' },
+  });
+  assert.equal(q3.status, 200);
+  assert.equal(q3.data.target_screen, 'license');
+  assert.equal(q3.data.can_access, true);
+  assert.ok(q3.data.navigate_label);
 });
 
 

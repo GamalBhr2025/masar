@@ -7,6 +7,7 @@ import '../attendance/attendance_screen.dart';
 import '../client/client_home_screen.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../departments/internal_requests_screen.dart';
+import '../help/help_assistant_screen.dart';
 import '../map/tracking_map_screen.dart';
 import '../notifications/notifications_screen.dart';
 import '../tickets/tickets_screen.dart';
@@ -238,11 +239,52 @@ class _HomeShellState extends State<HomeShell> {
     }
 
     final safeIndex = _index.clamp(0, pages.length - 1);
+    final currentTitle = titles[safeIndex];
+    final currentScreenKey = currentTitle.contains('لوحة القيادة')
+        ? 'dashboard'
+        : currentTitle.contains('المهام')
+            ? 'tickets'
+            : currentTitle.contains('الطلبات')
+                ? 'requests'
+                : currentTitle.contains('خريطة')
+                    ? 'map'
+                    : currentTitle.contains('الحضور') || currentTitle.contains('حضوري')
+                        ? 'attendance'
+                        : 'license';
+
+    void handleNavigateScreen(String key) {
+      int target = -1;
+      if (key == 'dashboard') target = titles.indexWhere((t) => t.contains('لوحة القيادة'));
+      if (key == 'tickets') target = titles.indexWhere((t) => t.contains('المهام') || t.contains('مهامي'));
+      if (key == 'requests') target = titles.indexWhere((t) => t.contains('الطلبات'));
+      if (key == 'map') target = titles.indexWhere((t) => t.contains('خريطة'));
+      if (key == 'attendance' || key == 'schedule') target = titles.indexWhere((t) => t.contains('الحضور') || t.contains('حضوري'));
+      if (key == 'inventory' || key == 'evaluations' || key == 'permissions' || key == 'license') {
+        target = titles.length - 1; // More / Account tab
+      }
+      if (target >= 0 && mounted) setState(() => _index = target);
+    }
 
     return Scaffold(
       appBar: AppBar(
         title: Text(titles[safeIndex]),
         actions: [
+          IconButton(
+            tooltip: 'المساعد الذكي والدليل المصوّر',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => HelpAssistantScreen(
+                    api: widget.api,
+                    currentUser: user,
+                    currentScreenKey: currentScreenKey,
+                    onNavigateScreen: handleNavigateScreen,
+                  ),
+                ),
+              );
+            },
+            icon: const Icon(Icons.help_outline_rounded),
+          ),
           IconButton(
             tooltip: 'الإشعارات',
             onPressed: () {

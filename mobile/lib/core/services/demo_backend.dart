@@ -2629,5 +2629,10 @@ class MasarDemoBackend {
   Map<String, dynamic> createAdminBackup() {
     return {'backed_up': false, 'in_memory': true, 'message': 'الوضع التجريبي — لا يوجد ملف قاعدة بيانات على القرص'};
   }
+
+  Map<String, dynamic> askHelp(String question, {String currentScreen = ''}) {
+    // Handled natively by HelpAssistantScreen's embedded offline Arabic AI engine.
+    return {};
+  }
 }
 
