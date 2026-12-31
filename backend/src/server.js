@@ -16,6 +16,7 @@ import { registerV219Routes } from './routes/v219.js';
 import { registerPwaRoutes } from './routes/pwa.js';
 import { registerTaskPartsRoutes } from './routes/task_parts.js';
 import { registerDbAdminRoutes } from './db/migrate_routes.js';
+import { ensurePrimaryOwner, registerOwnerRoutes } from './routes/owner.js';
 import { requireAuth, requireRoles } from './middleware/auth.js';
 import { hashPassword } from './utils/crypto.js';
 import { getLicenseStatus, saveLicenseKey } from './utils/license.js';
@@ -24,14 +25,17 @@ import { Router } from './utils/router.js';
 
 function ensureCleanAdmin(db) {
   const existing = db.prepare("SELECT id FROM employees WHERE role = 'admin' LIMIT 1").get();
-  if (existing) return;
-  const email = (process.env.INIT_ADMIN_EMAIL || 'admin@masar.local').trim().toLowerCase();
+  if (existing) {
+    ensurePrimaryOwner(db);
+    return;
+  }
+  const email = (process.env.OWNER_EMAIL || process.env.INIT_ADMIN_EMAIL || 'admin@masar.local').trim().toLowerCase();
   const password = process.env.INIT_ADMIN_PASSWORD || 'Masar@2026';
   const name = (process.env.INIT_ADMIN_NAME || 'مدير النظام').trim();
   const pwHash = hashPassword(password);
   db.prepare(`
-    INSERT INTO employees (employee_code, full_name, email, phone, password_hash, role, job_title, status, avatar_color)
-    VALUES ('ADM-001', ?, ?, '', ?, 'admin', 'مدير النظام', 'active', '#0F766E')
+    INSERT INTO employees (employee_code, full_name, email, phone, password_hash, role, job_title, status, avatar_color, is_owner)
+    VALUES ('ADM-001', ?, ?, '', ?, 'admin', 'مدير النظام', 'active', '#0F766E', 1)
   `).run(name, email, pwHash);
 }
 
@@ -42,6 +46,7 @@ export function createApp({ dbPath, seed = process.env.SEED_DEMO === 'true' } = 
   } else {
     ensureCleanAdmin(db);
   }
+  ensurePrimaryOwner(db);
 
   const router = new Router();
 
@@ -51,7 +56,7 @@ export function createApp({ dbPath, seed = process.env.SEED_DEMO === 'true' } = 
       status: 'ok',
       service: 'masar-api',
       name: lic.company_name || 'مسار',
-      version: '2.24.0',
+      version: '2.25.0',
       license_valid: lic.valid,
       read_only: lic.read_only,
       timestamp: new Date().toISOString(),
@@ -86,6 +91,7 @@ export function createApp({ dbPath, seed = process.env.SEED_DEMO === 'true' } = 
   registerPwaRoutes(router);
   registerTaskPartsRoutes(router);
   registerDbAdminRoutes(router);
+  registerOwnerRoutes(router);
 
   const server = http.createServer(async (req, res) => {
     setCorsHeaders(res);

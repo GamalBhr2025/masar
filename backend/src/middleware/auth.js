@@ -58,6 +58,7 @@ export function sanitizeEmployee(row) {
 
   return {
     ...safe,
+    is_owner: Boolean(row.is_owner),
     permissions: perms,
     department_home_screen: deptSettings.home_screen,
     department_settings: deptSettings,
@@ -113,4 +114,11 @@ export function requirePermission(permKey) {
       throw new HttpError(403, 'لا تملك الصلاحية المطلوبة لتنفيذ هذا الإجراء');
     }
   };
+}
+
+export function requireOwner(ctx) {
+  if (!ctx.user) requireAuth(ctx);
+  if (!ctx.user.is_owner) {
+    throw new HttpError(403, 'هذا الإجراء حصري لمالك التطبيق فقط');
+  }
 }

@@ -40,7 +40,7 @@ async function api(path, { method = 'GET', token, body } = {}) {
 test('health v2 and login for admin/supervisor/agent', async () => {
   const health = await api('/api/health');
   assert.equal(health.status, 200);
-  assert.equal(health.data.version, '2.24.0');
+  assert.equal(health.data.version, '2.25.0');
 
   const a = await api('/api/auth/login', {
     method: 'POST',
@@ -1307,6 +1307,96 @@ test('v2.22.0: task leader_id override for team spare parts, optional MySQL sche
   assert.equal(confirmed.status, 200);
   assert.equal(confirmed.data.migrated, true);
 });
+
+test('v2.25.0: owner-only controls, Ed25519 one-time action codes, wipe/init-data, and credential change', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { createPrivateKey, randomBytes, sign } = await import('node:crypto');
+  const keys = JSON.parse(readFileSync('/home/antigravity/.masar-owner-keys.json', 'utf8'));
+  const pkcs8Prefix = Buffer.from('302e020100300506032b657004220420', 'hex');
+  const privDer = Buffer.concat([pkcs8Prefix, Buffer.from(keys.privSeedHex, 'hex')]);
+  const privKey = createPrivateKey({ key: privDer, format: 'der', type: 'pkcs8' });
+  const signAction = (action, serverId, ttlMs = 600_000) => {
+    const payload = {
+      type: 'owner_action',
+      action,
+      server_id: serverId,
+      nonce: randomBytes(8).toString('hex'),
+      issued_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + ttlMs).toISOString(),
+    };
+    const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+    const sig = sign(null, Buffer.from(b64, 'utf8'), privKey).toString('base64url');
+    return `OWNER-${b64}.${sig}`;
+  };
+
+  // Non-owner supervisor cannot access /api/owner/status
+  const nonOwner = await api('/api/owner/status', { token: supervisorToken });
+  assert.equal(nonOwner.status, 403);
+
+  // Primary owner can access /api/owner/status
+  const st = await api('/api/owner/status', { token: adminToken });
+  assert.equal(st.status, 200);
+  assert.ok(st.data.server_id);
+  const serverId = st.data.server_id;
+
+  // Credentials update: wrong current_password rejected
+  const badCred = await api('/api/auth/me/credentials', {
+    method: 'PUT',
+    token: adminToken,
+    body: { current_password: 'WrongPassword', email: 'owner@company.com' },
+  });
+  assert.equal(badCred.status, 401);
+
+  // Credentials update: valid change returns new JWT & updated user
+  const goodCred = await api('/api/auth/me/credentials', {
+    method: 'PUT',
+    token: adminToken,
+    body: { current_password: 'Masar@2026', email: 'owner@masar.local', new_password: 'NewOwnerPassword#1' },
+  });
+  assert.equal(goodCred.status, 200);
+  assert.equal(goodCred.data.user.email, 'owner@masar.local');
+  assert.equal(goodCred.data.user.is_owner, true);
+  const ownerToken = goodCred.data.token;
+
+  // Wipe rejected without approval code or with wrong action code
+  const noCode = await api('/api/owner/wipe', { method: 'POST', token: ownerToken, body: {} });
+  assert.equal(noCode.status, 403);
+  const wrongAction = await api('/api/owner/wipe', {
+    method: 'POST',
+    token: ownerToken,
+    body: { owner_code: signAction('seed_demo', serverId) },
+  });
+  assert.equal(wrongAction.status, 403);
+
+  // Wipe succeeds with valid signed code and keeps ONLY owner account
+  const wipeCode = signAction('wipe', serverId);
+  const wiped = await api('/api/owner/wipe', {
+    method: 'POST',
+    token: ownerToken,
+    body: { owner_code: wipeCode },
+  });
+  assert.equal(wiped.status, 200);
+  assert.equal(wiped.data.counts.employees, 1);
+  assert.equal(wiped.data.counts.tickets, 0);
+
+  // Replay of same one-time code is rejected!
+  const replay = await api('/api/owner/wipe', {
+    method: 'POST',
+    token: ownerToken,
+    body: { owner_code: wipeCode },
+  });
+  assert.equal(replay.status, 403);
+
+  // Re-seed demo data via init-data with valid signed code
+  const demoRes = await api('/api/owner/init-data', {
+    method: 'POST',
+    token: ownerToken,
+    body: { mode: 'demo', owner_code: signAction('seed_demo', serverId) },
+  });
+  assert.equal(demoRes.status, 200);
+  assert.equal(demoRes.data.mode, 'demo');
+});
+
 
 
 

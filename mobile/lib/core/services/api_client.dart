@@ -1121,5 +1121,76 @@ class MasarApiClient {
     if (_demo != null) return _demo!.getTicketTimeReport(ticketId);
     return _request('GET', '/api/tickets/$ticketId/time-report');
   }
+
+  // v2.25.0: Self-service credentials update (email / password)
+  Future<Map<String, dynamic>> updateMyCredentials({
+    required String currentPassword,
+    String? email,
+    String? newPassword,
+  }) async {
+    if (_demo != null) {
+      throw ApiException('تغيير بيانات الدخول متاح عند الاتصال بالخادم الحقيقي فقط.');
+    }
+    final res = await _request('PUT', '/api/auth/me/credentials', body: {
+      'current_password': currentPassword,
+      if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+      if (newPassword != null && newPassword.isNotEmpty) 'new_password': newPassword,
+    });
+    final newToken = res['token'] as String?;
+    if (newToken != null && newToken.isNotEmpty) {
+      _token = newToken;
+    }
+    return res;
+  }
+
+  // v2.25.0: Exclusive Owner Controls
+  Future<Map<String, dynamic>> getOwnerStatus() async {
+    return _request('GET', '/api/owner/status');
+  }
+
+  Future<Map<String, dynamic>> createOwnerBackup() async {
+    return _request('POST', '/api/owner/backup');
+  }
+
+  Future<Map<String, dynamic>> restoreOwnerBackup({
+    required String filename,
+    required String ownerCode,
+  }) async {
+    return _request('POST', '/api/owner/backups/restore', body: {
+      'filename': filename,
+      'owner_code': ownerCode.trim(),
+    });
+  }
+
+  Future<Map<String, dynamic>> wipeDatabase({required String ownerCode}) async {
+    return _request('POST', '/api/owner/wipe', body: {
+      'owner_code': ownerCode.trim(),
+    });
+  }
+
+  Future<Map<String, dynamic>> initOwnerData({
+    required String mode, // 'clean' | 'demo'
+    required String ownerCode,
+    String? adminEmail,
+    String? adminPassword,
+    String? adminName,
+  }) async {
+    final res = await _request('POST', '/api/owner/init-data', body: {
+      'mode': mode,
+      'owner_code': ownerCode.trim(),
+      if (adminEmail != null && adminEmail.trim().isNotEmpty) 'admin_email': adminEmail.trim(),
+      if (adminPassword != null && adminPassword.isNotEmpty) 'admin_password': adminPassword,
+      if (adminName != null && adminName.trim().isNotEmpty) 'admin_name': adminName.trim(),
+    });
+    final newToken = res['token'] as String?;
+    if (newToken != null && newToken.isNotEmpty) {
+      _token = newToken;
+    }
+    return res;
+  }
+
+  String getOwnerBackupDownloadUrl(String filename) {
+    return '$baseUrl/api/owner/backups/${Uri.encodeComponent(filename)}/download';
+  }
 }
 

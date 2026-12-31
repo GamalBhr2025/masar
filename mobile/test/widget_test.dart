@@ -40,6 +40,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('طلبات تسجيل الحسابات الجديدة'), findsOneWidget);
     expect(find.text('إدارة الصور والنسخ الاحتياطي'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('إعدادات واجهة البرنامج'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('إعدادات واجهة البرنامج'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('إدارة صلاحيات الموظفين'),

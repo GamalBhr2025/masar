@@ -227,6 +227,7 @@ class Employee {
   final Map<String, bool> permissions;
   final String departmentHomeScreen;
   final DepartmentSettings departmentSettings;
+  final bool isOwner;
 
   const Employee({
     required this.id,
@@ -250,6 +251,7 @@ class Employee {
     this.permissions = const {},
     this.departmentHomeScreen = 'default',
     this.departmentSettings = const DepartmentSettings(),
+    this.isOwner = false,
   });
 
   bool get isManager => role == 'admin' || role == 'supervisor';
@@ -265,6 +267,7 @@ class Employee {
     double? currentLng,
     String? departmentHomeScreen,
     DepartmentSettings? departmentSettings,
+    bool? isOwner,
   }) =>
       Employee(
         id: id,
@@ -288,6 +291,7 @@ class Employee {
         permissions: permissions ?? this.permissions,
         departmentHomeScreen: departmentHomeScreen ?? this.departmentHomeScreen,
         departmentSettings: departmentSettings ?? this.departmentSettings,
+        isOwner: isOwner ?? this.isOwner,
       );
 
   factory Employee.fromJson(Map<String, dynamic> j) {
@@ -319,6 +323,7 @@ class Employee {
       permissions: perms,
       departmentHomeScreen: (j['department_home_screen'] ?? deptSettings.homeScreen) as String,
       departmentSettings: deptSettings,
+      isOwner: j['is_owner'] == true || j['is_owner'] == 1,
     );
   }
 }

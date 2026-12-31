@@ -402,6 +402,7 @@ export function migrate(db) {
   ensureColumn(db, 'tickets', 'leader_id', 'INTEGER REFERENCES employees(id) ON DELETE SET NULL');
   ensureColumn(db, 'clients', 'business_type', "TEXT DEFAULT ''");
   ensureColumn(db, 'registration_requests', 'business_type', "TEXT DEFAULT ''");
+  ensureColumn(db, 'employees', 'is_owner', 'INTEGER NOT NULL DEFAULT 0');
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS task_spare_parts (

@@ -13,6 +13,7 @@ import '../notifications/notifications_screen.dart';
 import '../permissions/permissions_screen.dart';
 import '../auth/registration_requests_screen.dart';
 import '../settings/license_screen.dart';
+import '../settings/owner_control_screen.dart';
 import '../settings/storage_backup_screen.dart';
 import '../settings/theme_presets_screen.dart';
 import '../settings/ui_settings_screen.dart';
@@ -81,7 +82,23 @@ class MoreScreen extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+        _MenuCard(
+          icon: Icons.manage_accounts_rounded,
+          color: AppColors.primaryDark,
+          title: currentUser.isOwner
+              ? 'تغيير بيانات الدخول وإدارة المالك'
+              : 'تغيير البريد الإلكتروني وكلمة المرور',
+          subtitle: currentUser.isOwner
+              ? 'تحديث بريدك وكلمتك، وتفريغ/تهيئة البيانات والنسخ الاحتياطي'
+              : 'تحديث البريد الإلكتروني وكلمة المرور الخاصة بحسابك',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => OwnerControlScreen(api: api, currentUser: currentUser),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
         if (isAdmin) ...[
           _MenuCard(
             icon: Icons.vpn_key_rounded,
