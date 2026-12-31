@@ -130,7 +130,7 @@ class _AttendanceRulesScreenState extends State<AttendanceRulesScreen> {
         lng: lng,
         radiusMeters: radius,
       );
-      _toast('تم حفظ زون الشركة بنجاح');
+      _toast('تم حفظ النطاق الجغرافي للشركة بنجاح');
     } catch (e) {
       _toast(e.toString(), isError: true);
     } finally {
@@ -159,7 +159,7 @@ class _AttendanceRulesScreenState extends State<AttendanceRulesScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('إعدادات الحضور والانصراف والزون'),
+        title: const Text('إعدادات الحضور والانصراف والنطاق الجغرافي'),
         actions: [
           IconButton(onPressed: _load, icon: const Icon(Icons.refresh_rounded)),
         ],
@@ -182,7 +182,7 @@ class _AttendanceRulesScreenState extends State<AttendanceRulesScreen> {
                                 Icon(Icons.location_on_rounded, color: AppColors.primary),
                                 SizedBox(width: 8),
                                 Text(
-                                  'تحديد زون الشركة الجغرافي',
+                                  'تحديد النطاق الجغرافي للشركة الجغرافي',
                                   style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
                                 ),
                               ],
@@ -190,7 +190,7 @@ class _AttendanceRulesScreenState extends State<AttendanceRulesScreen> {
                             const SizedBox(height: 12),
                             TextField(
                               controller: _zoneNameCtrl,
-                              decoration: const InputDecoration(labelText: 'اسم المقر / الزون'),
+                              decoration: const InputDecoration(labelText: 'اسم المقر / النطاق الجغرافي'),
                             ),
                             const SizedBox(height: 10),
                             TextField(
@@ -238,7 +238,7 @@ class _AttendanceRulesScreenState extends State<AttendanceRulesScreen> {
                             FilledButton.icon(
                               onPressed: _savingZone ? null : _saveZone,
                               icon: const Icon(Icons.save_rounded),
-                              label: Text(_savingZone ? 'جاري الحفظ...' : 'حفظ زون الشركة'),
+                              label: Text(_savingZone ? 'جاري الحفظ...' : 'حفظ النطاق الجغرافي للشركة'),
                             ),
                           ],
                         ),

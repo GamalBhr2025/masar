@@ -122,7 +122,7 @@ class MasarDemoBackend {
     );
 
     _permDefs = const [
-      PermissionDefinition(key: 'manage_geofence', label: 'إدارة نطاق الحضور (الزون)', group: 'الحضور'),
+      PermissionDefinition(key: 'manage_geofence', label: 'إدارة نطاق الحضور (النطاق الجغرافي)', group: 'الحضور'),
       PermissionDefinition(key: 'view_all_attendance', label: 'الاطلاع على حضور وانصراف جميع المستخدمين', group: 'الحضور'),
       PermissionDefinition(key: 'approve_outside_attendance', label: 'مراجعة والموافقة/الرفض على الحضور خارج النطاق', group: 'الحضور'),
       PermissionDefinition(key: 'view_map', label: 'متابعة خريطة تحركات الفنيين', group: 'الميدان'),

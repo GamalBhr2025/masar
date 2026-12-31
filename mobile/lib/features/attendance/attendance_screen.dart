@@ -268,7 +268,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('تحديد نطاق الحضور للشركة (الزون)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const Text('تحديد نطاق الحضور للشركة (النطاق الجغرافي)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
               const SizedBox(height: 12),
               TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'اسم النطاق / الفرع')),
               const SizedBox(height: 10),
@@ -309,7 +309,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                   }
                 },
                 icon: const Icon(Icons.my_location_rounded, size: 18),
-                label: const Text('تحديد مركز الزون من موقعي الحالي (GPS)'),
+                label: const Text('تحديد مركز النطاق الجغرافي من موقعي الحالي (GPS)'),
               ),
               const SizedBox(height: 10),
               TextField(
@@ -330,7 +330,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                   );
                   if (ctx.mounted) Navigator.pop(ctx, true);
                 },
-                child: const Text('حفظ الزون لكل الفريق'),
+                child: const Text('حفظ النطاق الجغرافي لكل الفريق'),
               ),
             ],
           ),
@@ -339,7 +339,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     );
     if (saved == true) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تحديث زون الحضور بنجاح')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تحديث النطاق الجغرافي للحضور بنجاح')));
       _load();
     }
   }
@@ -481,7 +481,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               labelColor: AppColors.primary,
               indicatorColor: AppColors.primary,
               tabs: [
-                const Tab(text: 'الحضور بالزون', icon: Icon(Icons.my_location_rounded, size: 20)),
+                const Tab(text: 'الحضور الجغرافي', icon: Icon(Icons.my_location_rounded, size: 20)),
                 const Tab(text: 'الجدول', icon: Icon(Icons.calendar_view_week_rounded, size: 20)),
                 if (showLeaves)
                   const Tab(text: 'الإجازات والأذونات', icon: Icon(Icons.event_available_outlined, size: 20)),
@@ -544,7 +544,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                           TextButton.icon(
                             onPressed: _editGeofence,
                             icon: const Icon(Icons.edit_location_alt_outlined, size: 17),
-                            label: const Text('تعديل الزون'),
+                            label: const Text('تعديل النطاق الجغرافي'),
                           ),
                       ],
                     ),
@@ -570,7 +570,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                           onPressed: _locating ? null : _captureRealGps,
                         ),
                         ChoiceChip(
-                          label: const Text('محاكاة: داخل الزون'),
+                          label: const Text('محاكاة: داخل نطاق الشركة'),
                           selected: !_useRealGps && _simulateInside,
                           onSelected: (_) => setState(() {
                             _useRealGps = false;
@@ -578,7 +578,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                           }),
                         ),
                         ChoiceChip(
-                          label: const Text('محاكاة: خارج الزون'),
+                          label: const Text('محاكاة: خارج نطاق الشركة'),
                           selected: !_useRealGps && !_simulateInside,
                           onSelected: (_) => setState(() {
                             _useRealGps = false;
@@ -623,7 +623,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                       style: inside ? null : FilledButton.styleFrom(backgroundColor: AppColors.warning),
                       onPressed: _acting ? null : _checkIn,
                       icon: Icon(inside ? Icons.login_rounded : Icons.edit_location_alt_outlined),
-                      label: Text(inside ? 'تسجيل الحضور داخل الزون' : 'طلب حضور خارج النطاق (مع ذكر السبب)'),
+                      label: Text(inside ? 'تسجيل الحضور داخل نطاق الشركة' : 'طلب حضور خارج النطاق (مع ذكر السبب)'),
                     )
                   else if (!hasCheckedOut)
                     FilledButton.icon(
@@ -759,7 +759,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                       leading: EmployeeAvatar(name: r.employeeName, hexColor: r.avatarColor),
                       title: Text(r.employeeName, style: const TextStyle(fontWeight: FontWeight.w700)),
                       subtitle: Text(
-                        'حضور: ${MasarLabels.formatIsoTime(r.checkIn)} • ${r.distanceMeters != null ? "داخل الزون (${r.distanceMeters} م)" : ""}',
+                        'حضور: ${MasarLabels.formatIsoTime(r.checkIn)} • ${r.distanceMeters != null ? "داخل نطاق الشركة (${r.distanceMeters} م)" : ""}',
                         style: const TextStyle(fontSize: 12.5),
                       ),
                       trailing: StatusBadge(

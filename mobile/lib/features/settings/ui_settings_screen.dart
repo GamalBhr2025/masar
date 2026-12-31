@@ -41,7 +41,7 @@ class _UiSettingsScreenState extends State<UiSettingsScreen> {
 
   static const _managerItems = [
     _SettingMeta('manager_show_map', 'تبويب خريطة تتبع الفنيين', 'إظهار الخريطة الحية وتنبيهات المهام القريبة للمديرين'),
-    _SettingMeta('manager_show_attendance', 'تبويب الحضور بالزون والإجازات', 'إظهار سجل الحضور بالزون وإحصاءات الفريق'),
+    _SettingMeta('manager_show_attendance', 'تبويب الحضور الجغرافي والإجازات', 'إظهار سجل الحضور الجغرافي وإحصاءات الفريق'),
     _SettingMeta('manager_show_departments', 'شاشة الأقسام ومديريها', 'عرض الأقسام وتعيين مدير لكل قسم'),
     _SettingMeta('manager_show_requests', 'شاشة الطلبات الداخلية', 'طلبات قطع الغيار والتحويل بين الأقسام'),
     _SettingMeta('manager_show_evaluations', 'شاشة تقييم الفنيين وأسباب الرفض', 'متابعة نسب الإنجاز وسجل الرفض'),
@@ -50,7 +50,7 @@ class _UiSettingsScreenState extends State<UiSettingsScreen> {
 
   static const _techItems = [
     _SettingMeta('tech_show_tasks', 'تبويب مهامي', 'عرض المهام المسندة للفني فقط'),
-    _SettingMeta('tech_show_attendance', 'تبويب حضوري بالزون', 'تسجيل الحضور والانصراف داخل نطاق الشركة'),
+    _SettingMeta('tech_show_attendance', 'تبويب حضوري بالنطاق الجغرافي', 'تسجيل الحضور والانصراف داخل نطاق الشركة'),
     _SettingMeta('tech_show_attendance_history', 'قسم أوقات حضوري وانصرافي السابقة', 'إظهار سجل أيام وساعات العمل للموظف'),
     _SettingMeta('tech_show_leaves', 'قسم الإجازات والأذونات للموظف', 'تقديم ومتابعة طلبات الإجازة'),
     _SettingMeta('tech_show_requests', 'إتاحة الطلبات الداخلية للفني', 'السماح للفني العادي بفتح طلبات قطع الغيار'),

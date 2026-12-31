@@ -339,15 +339,15 @@ class _OwnerControlScreenState extends State<OwnerControlScreen> {
                           children: [
                             Expanded(
                               child: Text(
-                                'معرّف السيرفر: $_serverId',
+                                'معرّف الخادم: $_serverId',
                                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
                               ),
                             ),
                             IconButton(
-                              tooltip: 'نسخ معرّف السيرفر',
+                              tooltip: 'نسخ معرّف الخادم',
                               onPressed: () {
                                 Clipboard.setData(ClipboardData(text: _serverId));
-                                _toast('تم نسخ معرّف السيرفر: $_serverId');
+                                _toast('تم نسخ معرّف الخادم: $_serverId');
                               },
                               icon: const Icon(Icons.copy_rounded, size: 18),
                             ),

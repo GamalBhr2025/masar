@@ -84,7 +84,7 @@ class _StickerAndReceiptScreenState extends State<StickerAndReceiptScreen> {
                 child: TextButton.icon(
                   onPressed: () => setState(() => _tab = 0),
                   icon: Icon(Icons.label_outline_rounded, color: _tab == 0 ? AppColors.primary : AppColors.textMuted),
-                  label: Text('ملصق / استيكر', style: TextStyle(fontWeight: _tab == 0 ? FontWeight.w800 : FontWeight.w500)),
+                  label: Text('ملصق / ملصق التعريف', style: TextStyle(fontWeight: _tab == 0 ? FontWeight.w800 : FontWeight.w500)),
                 ),
               ),
               Expanded(
@@ -138,7 +138,7 @@ class _StickerAndReceiptScreenState extends State<StickerAndReceiptScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('معاينة الملصق (استيكر):', style: TextStyle(fontWeight: FontWeight.w800)),
+        const Text('معاينة الملصق التعريف:', style: TextStyle(fontWeight: FontWeight.w800)),
         const SizedBox(height: 8),
         Center(
           child: Container(

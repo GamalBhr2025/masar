@@ -147,14 +147,14 @@ class _LicenseScreenState extends State<LicenseScreen> {
                               Row(
                                 children: [
                                   Expanded(
-                                    child: Text('معرّف السيرفر: $serverId', style: const TextStyle(fontWeight: FontWeight.w700)),
+                                    child: Text('معرّف الخادم: $serverId', style: const TextStyle(fontWeight: FontWeight.w700)),
                                   ),
                                   IconButton(
                                     tooltip: 'نسخ Server ID',
                                     onPressed: () {
                                       Clipboard.setData(ClipboardData(text: serverId));
                                       ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(content: Text('تم نسخ معرّف السيرفر')),
+                                        const SnackBar(content: Text('تم نسخ معرّف الخادم')),
                                       );
                                     },
                                     icon: const Icon(Icons.copy_rounded, size: 19),

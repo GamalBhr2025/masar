@@ -155,7 +155,7 @@ class _TrackingMapScreenState extends State<TrackingMapScreen> {
           child: GestureDetector(
             onTap: () {
               setState(() {
-                _selectedLabel = 'زون الشركة: ${_zone!.name}';
+                _selectedLabel = 'النطاق الجغرافي للشركة: ${_zone!.name}';
                 _selectedSub = 'نصف القطر المسموح للحضور: ${_zone!.radiusMeters} متر';
                 _selectedTicketId = null;
               });
@@ -455,7 +455,7 @@ class _TrackingMapScreenState extends State<TrackingMapScreen> {
                     spacing: 14,
                     runSpacing: 6,
                     children: [
-                      _LegendDot(color: AppColors.primary, label: 'زون الشركة'),
+                      _LegendDot(color: AppColors.primary, label: 'النطاق الجغرافي للشركة'),
                       _LegendDot(color: Colors.blueAccent, label: 'موقعي GPS'),
                       _LegendDot(color: AppColors.danger, label: 'مهمة مفتوحة'),
                       _LegendDot(color: AppColors.success, label: 'مهمة منتهية'),

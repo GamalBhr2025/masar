@@ -1,5 +1,5 @@
 export const PERMISSION_DEFINITIONS = [
-  { key: 'manage_geofence', label: 'إدارة نطاق الحضور (الزون)', group: 'الحضور' },
+  { key: 'manage_geofence', label: 'إدارة نطاق الحضور (النطاق الجغرافي)', group: 'الحضور' },
   { key: 'view_all_attendance', label: 'الاطلاع على حضور وانصراف جميع المستخدمين', group: 'الحضور' },
   { key: 'approve_outside_attendance', label: 'مراجعة والموافقة/الرفض على الحضور خارج النطاق', group: 'الحضور' },
   { key: 'view_map', label: 'متابعة خريطة تحركات الفنيين', group: 'الميدان' },

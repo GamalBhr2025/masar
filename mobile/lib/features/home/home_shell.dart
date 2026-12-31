@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import '../../core/models/models.dart';
 import '../../core/services/api_client.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../../core/widgets/rafiq_mascot.dart';
 import '../more/more_screen.dart';
 import '../attendance/attendance_screen.dart';
 import '../client/client_home_screen.dart';
@@ -126,7 +126,7 @@ class _HomeShellState extends State<HomeShell> {
       }
 
       if (ui.managerShowAttendance) {
-        titles.add('الحضور بالزون والإجازات');
+        titles.add('الحضور الجغرافي والإجازات');
         pages.add(AttendanceScreen(api: widget.api, currentUser: user, uiSettings: ui));
         destinations.add(const NavigationDestination(
           icon: Icon(Icons.my_location_rounded),
@@ -328,11 +328,11 @@ class _HomeShellState extends State<HomeShell> {
         ],
       ),
       body: IndexedStack(index: safeIndex, children: pages),
-      floatingActionButton: FloatingActionButton.small(
+      floatingActionButton: FloatingActionButton(
         heroTag: 'masar_voice_assistant_fab',
-        tooltip: 'المساعد الذكي الصوتي',
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
+        tooltip: 'رفيق مسار',
+        backgroundColor: Colors.white,
+        elevation: 4,
         onPressed: () => VoiceCommandSheet.open(
           context,
           api: widget.api,
@@ -340,7 +340,7 @@ class _HomeShellState extends State<HomeShell> {
           currentScreenKey: currentScreenKey,
           onNavigateTab: handleNavigateScreen,
         ),
-        child: const Icon(Icons.mic_rounded),
+        child: const RafiqMascot(size: 40, animate: false),
       ),
       bottomNavigationBar: destinations.length >= 2
           ? NavigationBar(

@@ -107,8 +107,8 @@ class MoreScreen extends StatelessWidget {
           _MenuCard(
             icon: Icons.edit_location_alt_rounded,
             color: AppColors.primary,
-            title: 'إعدادات الحضور والانصراف والزون',
-            subtitle: 'تحديد زون الشركة على GPS وأقصى وقت للحضور والانصراف',
+            title: 'إعدادات الحضور والانصراف والنطاق الجغرافي',
+            subtitle: 'تحديد النطاق الجغرافي للشركة على GPS وأقصى وقت للحضور والانصراف',
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => AttendanceRulesScreen(api: api)),
             ),
@@ -132,7 +132,7 @@ class MoreScreen extends StatelessWidget {
             icon: Icons.vpn_key_rounded,
             color: AppColors.primary,
             title: 'حالة الاشتراك وتفعيل الرخصة',
-            subtitle: 'معرّف السيرفر، الأيام المتبقية، وتجديد الرخصة',
+            subtitle: 'معرّف الخادم، الأيام المتبقية، وتجديد الرخصة',
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => LicenseScreen(api: api)),
             ),
@@ -282,7 +282,7 @@ class MoreScreen extends StatelessWidget {
           icon: Icons.label_outline_rounded,
           color: AppColors.secondary,
           title: 'تصميم ملصق وإيصال حراري',
-          subtitle: 'طباعة استيكر مخصص أو إيصال عملاء (5.7–7.9 سم)',
+          subtitle: 'طباعة ملصق التعريف مخصص أو إيصال عملاء (5.7–7.9 سم)',
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute(builder: (_) => const StickerAndReceiptScreen()),
           ),
