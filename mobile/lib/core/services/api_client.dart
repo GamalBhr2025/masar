@@ -1192,5 +1192,51 @@ class MasarApiClient {
   String getOwnerBackupDownloadUrl(String filename) {
     return '$baseUrl/api/owner/backups/${Uri.encodeComponent(filename)}/download';
   }
+
+  // v2.26.0: Password recovery (Owner emergency code + User forgot-password requests)
+  Future<Employee> recoverOwnerAccount({
+    required String ownerCode,
+    required String newPassword,
+    String? newEmail,
+  }) async {
+    final res = await _request('POST', '/api/auth/owner-recover', body: {
+      'owner_code': ownerCode.trim(),
+      'new_password': newPassword,
+      if (newEmail != null && newEmail.trim().isNotEmpty) 'new_email': newEmail.trim(),
+    });
+    _token = res['token'] as String?;
+    return Employee.fromJson(res['user'] as Map<String, dynamic>);
+  }
+
+  Future<String> submitForgotPasswordRequest({
+    required String email,
+    String? note,
+  }) async {
+    final res = await _request('POST', '/api/auth/forgot-password', body: {
+      'email': email.trim(),
+      if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+    });
+    return (res['message'] ?? 'تم إرسال طلب استعادة كلمة المرور للإدارة.') as String;
+  }
+
+  Future<List<Map<String, dynamic>>> getPasswordResetRequests() async {
+    final res = await _request('GET', '/api/admin/password-reset-requests');
+    return ((res['requests'] as List?) ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> resolvePasswordResetRequest({
+    required int id,
+    required String action, // 'approve' | 'reject'
+    String? newPassword,
+    String? reviewNote,
+  }) async {
+    return _request('POST', '/api/admin/password-reset-requests/$id/resolve', body: {
+      'action': action,
+      if (newPassword != null && newPassword.isNotEmpty) 'new_password': newPassword,
+      if (reviewNote != null && reviewNote.trim().isNotEmpty) 'review_note': reviewNote.trim(),
+    });
+  }
 }
 

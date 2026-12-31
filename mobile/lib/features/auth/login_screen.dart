@@ -572,6 +572,11 @@ class _LoginScreenState extends State<LoginScreen> {
                               icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
                               label: const Text('مستخدم جديد؟ طلب تسجيل حساب (بموافقة الإدارة)'),
                             ),
+                            TextButton.icon(
+                              onPressed: _loading ? null : _openForgotPasswordSheet,
+                              icon: const Icon(Icons.lock_reset_rounded, size: 18),
+                              label: const Text('نسيت كلمة المرور؟ / استعادة حساب المالك'),
+                            ),
                           ],
                         ),
                       ),
@@ -620,6 +625,169 @@ class _LoginScreenState extends State<LoginScreen> {
                   ],
                 ),
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openForgotPasswordSheet() async {
+    final emailCtrl = TextEditingController(text: _emailCtrl.text.trim());
+    final noteCtrl = TextEditingController();
+    final ownerCodeCtrl = TextEditingController();
+    final newPassCtrl = TextEditingController();
+    final newEmailCtrl = TextEditingController();
+    int mode = 0; // 0 = user request, 1 = owner emergency recovery
+    bool busy = false;
+    String? sheetError;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Padding(
+          padding: EdgeInsets.only(
+            left: 16,
+            right: 16,
+            top: 4,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 18,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'استعادة كلمة المرور',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 12),
+                SegmentedButton<int>(
+                  segments: const [
+                    ButtonSegment(value: 0, label: Text('موظف / عميل'), icon: Icon(Icons.person_outline)),
+                    ButtonSegment(value: 1, label: Text('المالك (كود طوارئ)'), icon: Icon(Icons.vpn_key_outlined)),
+                  ],
+                  selected: {mode},
+                  onSelectionChanged: (s) => setSheetState(() {
+                    mode = s.first;
+                    sheetError = null;
+                  }),
+                ),
+                const SizedBox(height: 14),
+                if (mode == 0) ...[
+                  const Text(
+                    'أدخل بريدك الإلكتروني وسيتم إرسال طلب استعادة للمدير لتعيين كلمة مرور جديدة لك.',
+                    style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: emailCtrl,
+                    textDirection: TextDirection.ltr,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                      labelText: 'البريد الإلكتروني',
+                      prefixIcon: Icon(Icons.email_outlined),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: noteCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ملاحظة للمدير (اختياري)',
+                      prefixIcon: Icon(Icons.note_alt_outlined),
+                    ),
+                  ),
+                ] else ...[
+                  const Text(
+                    'افتح تطبيق «مفتاح المالك v1.4» ← تبويب أوامر ← اختر «استعادة كلمة مرور المالك»، ثم ألصق الكود هنا:',
+                    style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: ownerCodeCtrl,
+                    maxLines: 2,
+                    textDirection: TextDirection.ltr,
+                    decoration: const InputDecoration(
+                      labelText: 'كود الطوارئ الموقّع (OWNER-...)',
+                      prefixIcon: Icon(Icons.security_rounded),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: newPassCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'كلمة المرور الجديدة (6 أحرف+)',
+                      prefixIcon: Icon(Icons.password_rounded),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: newEmailCtrl,
+                    textDirection: TextDirection.ltr,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                      labelText: 'بريد إلكتروني جديد للمالك (اختياري)',
+                      prefixIcon: Icon(Icons.email_outlined),
+                    ),
+                  ),
+                ],
+                if (sheetError != null) ...[
+                  const SizedBox(height: 10),
+                  Text(sheetError!, style: const TextStyle(color: AppColors.danger, fontSize: 12.5)),
+                ],
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          setSheetState(() {
+                            busy = true;
+                            sheetError = null;
+                          });
+                          try {
+                            widget.api.setBaseUrl(_serverCtrl.text);
+                            if (mode == 0) {
+                              final msg = await widget.api.submitForgotPasswordRequest(
+                                email: emailCtrl.text,
+                                note: noteCtrl.text,
+                              );
+                              if (!ctx.mounted) return;
+                              Navigator.pop(ctx);
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(msg), backgroundColor: AppColors.success),
+                                );
+                              }
+                            } else {
+                              final user = await widget.api.recoverOwnerAccount(
+                                ownerCode: ownerCodeCtrl.text,
+                                newPassword: newPassCtrl.text,
+                                newEmail: newEmailCtrl.text,
+                              );
+                              if (!ctx.mounted) return;
+                              Navigator.pop(ctx);
+                              widget.onLoggedIn(user);
+                            }
+                          } catch (e) {
+                            setSheetState(() => sheetError = e.toString());
+                          } finally {
+                            setSheetState(() => busy = false);
+                          }
+                        },
+                  icon: Icon(mode == 0 ? Icons.send_rounded : Icons.lock_open_rounded),
+                  label: Text(
+                    busy
+                        ? 'جاري التنفيذ...'
+                        : mode == 0
+                            ? 'إرسال طلب الاستعادة للإدارة'
+                            : 'استعادة الدخول الآن',
+                  ),
+                ),
+              ],
             ),
           ),
         ),

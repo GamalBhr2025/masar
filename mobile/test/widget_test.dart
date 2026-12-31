@@ -39,6 +39,12 @@ void main() {
     await tester.tap(find.text('المزيد'));
     await tester.pumpAndSettle();
     expect(find.text('طلبات تسجيل الحسابات الجديدة'), findsOneWidget);
+    expect(find.text('طلبات استعادة كلمة المرور'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('إدارة الصور والنسخ الاحتياطي'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('إدارة الصور والنسخ الاحتياطي'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('إعدادات واجهة البرنامج'),

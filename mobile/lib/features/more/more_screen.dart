@@ -11,6 +11,7 @@ import '../inventory/inventory_screen.dart';
 import '../monitor/monitor_screen.dart';
 import '../notifications/notifications_screen.dart';
 import '../permissions/permissions_screen.dart';
+import '../auth/password_reset_requests_screen.dart';
 import '../auth/registration_requests_screen.dart';
 import '../settings/license_screen.dart';
 import '../settings/owner_control_screen.dart';
@@ -117,6 +118,16 @@ class MoreScreen extends StatelessWidget {
             subtitle: 'مراجعة طلبات المستخدمين والعملاء وتحديد الصلاحيات',
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => RegistrationRequestsScreen(api: api)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _MenuCard(
+            icon: Icons.lock_reset_rounded,
+            color: AppColors.danger,
+            title: 'طلبات استعادة كلمة المرور',
+            subtitle: 'اعتماد طلبات الموظفين والعملاء وتعيين كلمة مرور مؤقتة',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => PasswordResetRequestsScreen(api: api)),
             ),
           ),
           const SizedBox(height: 10),

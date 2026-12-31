@@ -366,4 +366,161 @@ export function registerOwnerRoutes(router) {
       user: safeUser,
     });
   });
+
+  // v2.26.0: Emergency Owner Password Recovery (Ed25519 one-time code, no login/server access required)
+  router.post('/api/auth/owner-recover', async (ctx) => {
+    const body = await readJsonBody(ctx.req);
+    const serverId = getServerId(ctx.db);
+    const check = verifyOwnerActionCode(ctx.db, body.owner_code, 'reset_owner_password', serverId);
+    if (!check.valid) {
+      throw new HttpError(403, check.reason);
+    }
+
+    const newPassword = String(body.new_password || '');
+    const newEmail = body.new_email !== undefined ? String(body.new_email).trim().toLowerCase() : '';
+    if (newPassword.length < 6) {
+      throw new HttpError(400, 'كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل');
+    }
+    if (newEmail && (!newEmail.includes('@') || !newEmail.includes('.'))) {
+      throw new HttpError(400, 'صيغة البريد الإلكتروني الجديد غير صحيحة');
+    }
+
+    ensurePrimaryOwner(ctx.db);
+    const owner = ctx.db.prepare('SELECT * FROM employees WHERE is_owner = 1 LIMIT 1').get();
+    if (!owner) {
+      throw new HttpError(404, 'لا يوجد حساب مالك معرّف في قاعدة البيانات');
+    }
+
+    const finalEmail = newEmail || owner.email;
+    if (newEmail && newEmail !== owner.email.toLowerCase()) {
+      const dup = ctx.db
+        .prepare('SELECT id FROM employees WHERE LOWER(email) = ? AND id != ?')
+        .get(newEmail, owner.id);
+      if (dup) {
+        throw new HttpError(409, 'هذا البريد الإلكتروني مستخدم لحساب آخر بالفعل');
+      }
+    }
+
+    ctx.db
+      .prepare('UPDATE employees SET email = ?, password_hash = ?, status = ? WHERE id = ?')
+      .run(finalEmail, hashPassword(newPassword), 'active', owner.id);
+
+    const updated = ctx.db.prepare('SELECT * FROM employees WHERE id = ?').get(owner.id);
+    const safeUser = sanitizeEmployee(updated);
+    const token = signJwt({ sub: safeUser.id, role: safeUser.role, email: safeUser.email });
+    sendJson(ctx.res, 200, {
+      message: 'تمت استعادة حساب المالك وتحديث كلمة المرور بنجاح.',
+      token,
+      user: safeUser,
+    });
+  });
+
+  // v2.26.0: Regular user forgot-password request (notifies admins/owner, no SMTP needed)
+  router.post('/api/auth/forgot-password', async (ctx) => {
+    const body = await readJsonBody(ctx.req);
+    const email = String(body.email || '').trim().toLowerCase();
+    const note = String(body.note || '').trim().slice(0, 300);
+    if (!email || !email.includes('@')) {
+      throw new HttpError(400, 'يرجى إدخال بريد إلكتروني صحيح');
+    }
+
+    const emp = ctx.db.prepare('SELECT id, full_name, email FROM employees WHERE LOWER(email) = ?').get(email);
+    if (emp) {
+      const existing = ctx.db
+        .prepare("SELECT id FROM password_reset_requests WHERE employee_id = ? AND status = 'pending' LIMIT 1")
+        .get(emp.id);
+      if (!existing) {
+        const ts = nowIso();
+        ctx.db.prepare(`
+          INSERT INTO password_reset_requests (employee_id, email, full_name, note, status, created_at)
+          VALUES (?, ?, ?, ?, 'pending', ?)
+        `).run(emp.id, emp.email, emp.full_name, note, ts);
+
+        const admins = ctx.db.prepare("SELECT id FROM employees WHERE role = 'admin' OR is_owner = 1").all();
+        const insertNotif = ctx.db.prepare(`
+          INSERT INTO notifications (employee_id, title, body, kind, is_read, created_at)
+          VALUES (?, ?, ?, 'info', 0, ?)
+        `);
+        for (const a of admins) {
+          insertNotif.run(
+            a.id,
+            'طلب استعادة كلمة مرور',
+            `المستخدم ${emp.full_name} (${emp.email}) يطلب إعادة تعيين كلمة المرور.${note ? ` ملاحظة: ${note}` : ''}`,
+            ts,
+          );
+        }
+      }
+    }
+
+    sendJson(ctx.res, 200, {
+      message: 'إذا كان البريد مسجلاً لدينا فقد تم إرسال طلب استعادة كلمة المرور للإدارة للموافقة عليه.',
+    });
+  });
+
+  // v2.26.0: Admin list password reset requests
+  router.get('/api/admin/password-reset-requests', requireAuth, (ctx) => {
+    if (ctx.user.role !== 'admin' && !ctx.user.is_owner) {
+      throw new HttpError(403, 'هذا القسم مخصص للمدير أو المالك فقط');
+    }
+    const rows = ctx.db.prepare(`
+      SELECT r.*, e.role AS employee_role, e.job_title,
+             rv.full_name AS reviewer_name
+      FROM password_reset_requests r
+      JOIN employees e ON e.id = r.employee_id
+      LEFT JOIN employees rv ON rv.id = r.reviewed_by
+      ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END, r.id DESC
+      LIMIT 100
+    `).all();
+    sendJson(ctx.res, 200, { requests: rows });
+  });
+
+  // v2.26.0: Admin resolve (approve with new_password / reject) password reset request
+  router.post('/api/admin/password-reset-requests/:id/resolve', requireAuth, async (ctx) => {
+    if (ctx.user.role !== 'admin' && !ctx.user.is_owner) {
+      throw new HttpError(403, 'هذا الإجراء مخصص للمدير أو المالك فقط');
+    }
+    const reqId = Number(ctx.params.id);
+    const body = await readJsonBody(ctx.req);
+    const action = body.action === 'approve' ? 'approve' : 'reject';
+    const reviewNote = String(body.review_note || '').trim();
+
+    const row = ctx.db.prepare('SELECT * FROM password_reset_requests WHERE id = ?').get(reqId);
+    if (!row) {
+      throw new HttpError(404, 'طلب الاستعادة غير موجود');
+    }
+    if (row.status !== 'pending') {
+      throw new HttpError(400, 'تمت معالجة هذا الطلب مسبقاً');
+    }
+
+    const target = ctx.db.prepare('SELECT id, is_owner FROM employees WHERE id = ?').get(row.employee_id);
+    if (target?.is_owner && !ctx.user.is_owner) {
+      throw new HttpError(403, 'لا يمكن لمدير آخر تغيير كلمة مرور المالك');
+    }
+
+    const ts = nowIso();
+    if (action === 'approve') {
+      const newPassword = String(body.new_password || '');
+      if (newPassword.length < 6) {
+        throw new HttpError(400, 'أدخل كلمة مرور جديدة من 6 أحرف على الأقل');
+      }
+      ctx.db.prepare('UPDATE employees SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), row.employee_id);
+      ctx.db.prepare(`
+        UPDATE password_reset_requests
+        SET status = 'approved', reviewed_by = ?, review_note = ?, reviewed_at = ?
+        WHERE id = ?
+      `).run(ctx.user.id, reviewNote, ts, reqId);
+      ctx.db.prepare(`
+        INSERT INTO notifications (employee_id, title, body, kind, is_read, created_at)
+        VALUES (?, 'تمت إعادة تعيين كلمة المرور', ?, 'info', 0, ?)
+      `).run(row.employee_id, 'وافقت الإدارة على طلبك. تواصل مع المدير لاستلام كلمة المرور المؤقتة.', ts);
+      return sendJson(ctx.res, 200, { message: 'تم تعيين كلمة المرور الجديدة بنجاح', status: 'approved' });
+    }
+
+    ctx.db.prepare(`
+      UPDATE password_reset_requests
+      SET status = 'rejected', reviewed_by = ?, review_note = ?, reviewed_at = ?
+      WHERE id = ?
+    `).run(ctx.user.id, reviewNote, ts, reqId);
+    sendJson(ctx.res, 200, { message: 'تم رفض طلب الاستعادة', status: 'rejected' });
+  });
 }

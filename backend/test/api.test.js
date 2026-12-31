@@ -40,7 +40,7 @@ async function api(path, { method = 'GET', token, body } = {}) {
 test('health v2 and login for admin/supervisor/agent', async () => {
   const health = await api('/api/health');
   assert.equal(health.status, 200);
-  assert.equal(health.data.version, '2.25.0');
+  assert.equal(health.data.version, '2.26.0');
 
   const a = await api('/api/auth/login', {
     method: 'POST',
@@ -1395,6 +1395,100 @@ test('v2.25.0: owner-only controls, Ed25519 one-time action codes, wipe/init-dat
   });
   assert.equal(demoRes.status, 200);
   assert.equal(demoRes.data.mode, 'demo');
+});
+
+test('v2.26.0: owner emergency password recovery via Ed25519 code & user forgot-password request flow', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { createPrivateKey, randomBytes, sign } = await import('node:crypto');
+  const keys = JSON.parse(readFileSync('/home/antigravity/.masar-owner-keys.json', 'utf8'));
+  const pkcs8Prefix = Buffer.from('302e020100300506032b657004220420', 'hex');
+  const privDer = Buffer.concat([pkcs8Prefix, Buffer.from(keys.privSeedHex, 'hex')]);
+  const privKey = createPrivateKey({ key: privDer, format: 'der', type: 'pkcs8' });
+  const signAction = (action, serverId) => {
+    const payload = {
+      type: 'owner_action',
+      action,
+      server_id: serverId,
+      nonce: randomBytes(8).toString('hex'),
+      issued_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 600_000).toISOString(),
+    };
+    const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+    const sig = sign(null, Buffer.from(b64, 'utf8'), privKey).toString('base64url');
+    return `OWNER-${b64}.${sig}`;
+  };
+
+  // Get server_id via public license status
+  const licRes = await api('/api/license/status');
+  const serverId = licRes.data.license.server_id;
+
+  // 1) Owner emergency recovery rejects wrong action code
+  const wrong = await api('/api/auth/owner-recover', {
+    method: 'POST',
+    body: { owner_code: signAction('wipe', serverId), new_password: 'RecoveredPassword#1' },
+  });
+  assert.equal(wrong.status, 403);
+
+  // 2) Owner emergency recovery succeeds with reset_owner_password code and logs owner in
+  const recCode = signAction('reset_owner_password', serverId);
+  const rec = await api('/api/auth/owner-recover', {
+    method: 'POST',
+    body: { owner_code: recCode, new_password: 'RecoveredPassword#1', new_email: 'owner.recovered@masar.local' },
+  });
+  assert.equal(rec.status, 200);
+  assert.equal(rec.data.user.is_owner, true);
+  assert.equal(rec.data.user.email, 'owner.recovered@masar.local');
+  const ownerToken = rec.data.token;
+
+  // Replay rejected
+  const replay = await api('/api/auth/owner-recover', {
+    method: 'POST',
+    body: { owner_code: recCode, new_password: 'AnotherPassword#2' },
+  });
+  assert.equal(replay.status, 403);
+
+  // Login works with new recovered credentials
+  const loginRes = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'owner.recovered@masar.local', password: 'RecoveredPassword#1' },
+  });
+  assert.equal(loginRes.status, 200);
+
+  // 3) Regular user forgot-password request (after demo re-seed, agent@masar.local exists)
+  const forgotRes = await api('/api/auth/forgot-password', {
+    method: 'POST',
+    body: { email: 'agent@masar.local', note: 'نسيت كلمة المرور' },
+  });
+  assert.equal(forgotRes.status, 200);
+
+  // Supervisor cannot list reset requests (log in fresh since test 26 re-seeded DB)
+  const supLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'supervisor@masar.local', password: 'Masar@2026' },
+  });
+  const listDenied = await api('/api/admin/password-reset-requests', { token: supLogin.data.token });
+  assert.equal(listDenied.status, 403);
+
+  // Owner lists reset requests and approves with new temporary password
+  const listRes = await api('/api/admin/password-reset-requests', { token: ownerToken });
+  assert.equal(listRes.status, 200);
+  const reqRow = listRes.data.requests.find((r) => r.email === 'agent@masar.local' && r.status === 'pending');
+  assert.ok(reqRow);
+
+  const resolveRes = await api(`/api/admin/password-reset-requests/${reqRow.id}/resolve`, {
+    method: 'POST',
+    token: ownerToken,
+    body: { action: 'approve', new_password: 'TempUser#99' },
+  });
+  assert.equal(resolveRes.status, 200);
+  assert.equal(resolveRes.data.status, 'approved');
+
+  // Agent can now log in with the new temporary password
+  const agentLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'agent@masar.local', password: 'TempUser#99' },
+  });
+  assert.equal(agentLogin.status, 200);
 });
 
 
