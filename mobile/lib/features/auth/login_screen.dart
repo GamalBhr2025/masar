@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../../core/models/models.dart';
 import '../../core/services/api_client.dart';
+import '../../core/services/biometric_auth_service.dart';
 import '../../core/theme/app_theme.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -25,7 +26,27 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _loading = false;
   bool _obscure = true;
   bool _showServer = false;
+  bool _bioSupported = false;
+  bool _bioHasSaved = false;
+  bool _saveBio = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _initBiometrics();
+  }
+
+  Future<void> _initBiometrics() async {
+    final supported = await BiometricAuthService.instance.isSupported();
+    final hasSaved = supported ? await BiometricAuthService.instance.hasSavedCredentials() : false;
+    if (!mounted) return;
+    setState(() {
+      _bioSupported = supported;
+      _bioHasSaved = hasSaved;
+      _saveBio = hasSaved;
+    });
+  }
 
   @override
   void dispose() {
@@ -44,6 +65,39 @@ class _LoginScreenState extends State<LoginScreen> {
     widget.api.setBaseUrl(_serverCtrl.text);
     try {
       final (_, user) = await widget.api.login(_emailCtrl.text.trim(), _passCtrl.text);
+      if (_saveBio) {
+        await BiometricAuthService.instance.saveCredentials(
+          email: _emailCtrl.text.trim(),
+          password: _passCtrl.text,
+          serverUrl: _serverCtrl.text.trim(),
+        );
+      }
+      if (!mounted) return;
+      widget.onLoggedIn(user);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loginWithBiometrics() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final creds = await BiometricAuthService.instance.authenticateAndLoad();
+      if (creds == null) {
+        if (mounted) setState(() => _loading = false);
+        return;
+      }
+      if (creds.serverUrl.isNotEmpty) {
+        widget.api.setBaseUrl(creds.serverUrl);
+        _serverCtrl.text = creds.serverUrl;
+      }
+      final (_, user) = await widget.api.login(creds.email, creds.password);
       if (!mounted) return;
       widget.onLoggedIn(user);
     } on ApiException catch (e) {
@@ -469,6 +523,18 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                               const SizedBox(height: 12),
                             ],
+                            if (_bioSupported)
+                              CheckboxListTile(
+                                contentPadding: EdgeInsets.zero,
+                                value: _saveBio,
+                                onChanged: (v) => setState(() => _saveBio = v ?? false),
+                                title: const Text(
+                                  'تفعيل الدخول بالبصمة / بصمة الوجه',
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                ),
+                                controlAffinity: ListTileControlAffinity.leading,
+                                dense: true,
+                              ),
                             FilledButton(
                               onPressed: _loading ? null : _submit,
                               child: _loading
@@ -479,6 +545,14 @@ class _LoginScreenState extends State<LoginScreen> {
                                     )
                                   : const Text('دخول إلى مسار'),
                             ),
+                            if (_bioHasSaved) ...[
+                              const SizedBox(height: 10),
+                              OutlinedButton.icon(
+                                onPressed: _loading ? null : _loginWithBiometrics,
+                                icon: const Icon(Icons.fingerprint_rounded),
+                                label: const Text('الدخول بالبصمة / بصمة الوجه'),
+                              ),
+                            ],
                             const SizedBox(height: 10),
                             if (const bool.fromEnvironment('ALLOW_DEMO', defaultValue: true))
                               OutlinedButton.icon(

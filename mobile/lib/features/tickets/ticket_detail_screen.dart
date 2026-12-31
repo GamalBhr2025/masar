@@ -569,131 +569,288 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
     final durCtrl = TextEditingController(text: '45');
 
     List<Map<String, dynamic>> dispatchedParts = [];
+    List<Map<String, dynamic>> inventoryItems = [];
+    final isMgr = widget.currentUser.isManager;
+    final isLeader = _ticket?.assigneeId == widget.currentUser.id;
+
     try {
       final pRes = await widget.api.getTicketParts(widget.ticketId);
-      final isMgr = widget.currentUser.isManager;
       dispatchedParts = (pRes['parts'] as List<dynamic>? ?? [])
           .map((e) => Map<String, dynamic>.from(e as Map))
-          .where((p) => p['return_approved'] != true && (isMgr || p['assigned_to'] == null || p['assigned_to'] == widget.currentUser.id))
+          .where((p) =>
+              p['return_approved'] != true &&
+              (isMgr || isLeader || p['assigned_to'] == null || p['assigned_to'] == widget.currentUser.id))
           .toList();
     } catch (_) {}
 
-    final usedCtrls = {
-      for (final p in dispatchedParts)
-        (p['id'] as num).toInt(): TextEditingController(text: '${p['used_qty'] ?? 0}'),
+    try {
+      final iRes = await widget.api.getInventory();
+      inventoryItems = (iRes['items'] as List<dynamic>? ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .where((i) => ((i['quantity'] as num?)?.toInt() ?? 0) > 0)
+          .toList();
+    } catch (_) {}
+
+    final usedMap = <int, int>{
+      for (final p in dispatchedParts) (p['id'] as num).toInt(): ((p['used_qty'] as num?)?.toInt() ?? 0),
     };
 
     if (!mounted) return;
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
-          left: 16,
-          right: 16,
-          top: 16,
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('إعداد تقرير المهمة الميداني', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 12),
-              TextField(
-                controller: summaryCtrl,
-                maxLines: 3,
-                decoration: InputDecoration(
-                  labelText: 'ملخص الأعمال المنفذة *',
-                  suffixIcon: VoiceInputButton(controller: summaryCtrl),
-                ),
-              ),
-              const SizedBox(height: 10),
-              if (dispatchedParts.isNotEmpty) ...[
-                const Text(
-                  'اختيار قطع الغيار المستخدمة من المصروف للمهمة:',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.primaryDark),
-                ),
-                const SizedBox(height: 6),
-                ...dispatchedParts.map((p) {
-                  final pid = (p['id'] as num).toInt();
-                  final disp = (p['dispatched_qty'] as num).toInt();
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: TextField(
-                      controller: usedCtrls[pid],
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(
-                        labelText: '${p['item_name']} (المنصرف: $disp)',
-                        helperText: 'الباقي سيُسجّل تلقائياً كراجع للمخزن',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          Future<void> quickPickFromInventory() async {
+            if (inventoryItems.isEmpty) {
+              ScaffoldMessenger.of(ctx).showSnackBar(
+                const SnackBar(content: Text('لا توجد قطع متاحة برصيد في المخزون حالياً')),
+              );
+              return;
+            }
+            int selId = (inventoryItems.first['id'] as num).toInt();
+            int qty = 1;
+            final picked = await showDialog<bool>(
+              context: ctx,
+              builder: (dCtx) => StatefulBuilder(
+                builder: (dCtx, setD) => AlertDialog(
+                  title: const Text('إضافة قطعة من المخزون للتقرير'),
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      DropdownButtonFormField<int>(
+                        initialValue: selId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'الصنف من المخزون'),
+                        items: inventoryItems
+                            .map((it) => DropdownMenuItem<int>(
+                                  value: (it['id'] as num).toInt(),
+                                  child: Text('${it['name']} (متاح: ${it['quantity']})', overflow: TextOverflow.ellipsis),
+                                ))
+                            .toList(),
+                        onChanged: (v) => setD(() => selId = v ?? selId),
                       ),
-                    ),
+                      const SizedBox(height: 10),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          IconButton.outlined(
+                            onPressed: qty > 1 ? () => setD(() => qty -= 1) : null,
+                            icon: const Icon(Icons.remove_rounded),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: Text('$qty', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                          ),
+                          IconButton.outlined(
+                            onPressed: () => setD(() => qty += 1),
+                            icon: const Icon(Icons.add_rounded),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(dCtx, false), child: const Text('إلغاء')),
+                    FilledButton(onPressed: () => Navigator.pop(dCtx, true), child: const Text('إضافة للتقرير')),
+                  ],
+                ),
+              ),
+            );
+            if (picked == true) {
+              try {
+                final res = await widget.api.dispatchTicketPart(
+                  widget.ticketId,
+                  inventoryItemId: selId,
+                  dispatchedQty: qty,
+                  assignedTo: widget.currentUser.id,
+                  note: 'مضافة من تقرير المهمة',
+                );
+                final rows = (res['parts'] as List<dynamic>? ?? [])
+                    .map((e) => Map<String, dynamic>.from(e as Map))
+                    .where((p) => p['return_approved'] != true)
+                    .toList();
+                setSheet(() {
+                  dispatchedParts = rows;
+                  for (final r in rows) {
+                    final pid = (r['id'] as num).toInt();
+                    usedMap.putIfAbsent(pid, () => (r['dispatched_qty'] as num).toInt());
+                  }
+                });
+              } catch (e) {
+                if (ctx.mounted) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    SnackBar(content: Text('$e'), backgroundColor: AppColors.danger),
                   );
-                }),
-              ],
-              TextField(
-                controller: partsCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'ملاحظات إضافية عن قطع الغيار (اختياري)',
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: recCtrl,
-                decoration: InputDecoration(
-                  labelText: 'توصيات للزيارة القادمة',
-                  suffixIcon: VoiceInputButton(controller: recCtrl),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: durCtrl,
-                keyboardType: TextInputType.number,
-                textDirection: TextDirection.ltr,
-                decoration: const InputDecoration(labelText: 'مدة العمل (بالدقائق)'),
-              ),
-              const SizedBox(height: 14),
-              FilledButton(
-                onPressed: () async {
-                  if (summaryCtrl.text.trim().isEmpty) return;
-                  final partsSummary = dispatchedParts.isEmpty
-                      ? partsCtrl.text.trim()
-                      : [
+                }
+              }
+            }
+          }
+
+          return Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+              left: 16,
+              right: 16,
+              top: 16,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('إعداد تقرير المهمة الميداني', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: summaryCtrl,
+                    maxLines: 3,
+                    decoration: InputDecoration(
+                      labelText: 'ملخص الأعمال المنفذة *',
+                      suffixIcon: VoiceInputButton(controller: summaryCtrl),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.primarySoft.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.build_circle_outlined, color: AppColors.primaryDark, size: 18),
+                            const SizedBox(width: 6),
+                            const Expanded(
+                              child: Text(
+                                'قطع الغيار المستخدمة',
+                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.primaryDark),
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: quickPickFromInventory,
+                              icon: const Icon(Icons.add_shopping_cart_rounded, size: 16),
+                              label: const Text('من المخزون', style: TextStyle(fontSize: 12)),
+                            ),
+                          ],
+                        ),
+                        if (dispatchedParts.isEmpty)
+                          const Text(
+                            'لا توجد قطع مصروفة بعد — اضغط «من المخزون» لاختيار القطعة مباشرة.',
+                            style: TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
+                          )
+                        else
                           ...dispatchedParts.map((p) {
                             final pid = (p['id'] as num).toInt();
-                            final used = int.tryParse(usedCtrls[pid]!.text.trim()) ?? 0;
                             final disp = (p['dispatched_qty'] as num).toInt();
-                            return '${p['item_name']}: مستخدم $used من $disp';
+                            final used = usedMap[pid] ?? 0;
+                            final ret = (disp - used).clamp(0, disp);
+                            return Container(
+                              margin: const EdgeInsets.only(top: 6),
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: AppColors.border),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text('${p['item_name']}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                                        Text('منصرف: $disp • راجع: $ret', style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: used > 0 ? () => setSheet(() => usedMap[pid] = used - 1) : null,
+                                    icon: const Icon(Icons.remove_circle_outline, size: 20),
+                                  ),
+                                  Text('$used', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: used < disp ? () => setSheet(() => usedMap[pid] = used + 1) : null,
+                                    icon: const Icon(Icons.add_circle_outline, size: 20, color: AppColors.primary),
+                                  ),
+                                ],
+                              ),
+                            );
                           }),
-                          if (partsCtrl.text.trim().isNotEmpty) partsCtrl.text.trim(),
-                        ].join(' • ');
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: partsCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ملاحظات إضافية عن قطع الغيار (اختياري)',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: recCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'توصيات للزيارة القادمة',
+                      suffixIcon: VoiceInputButton(controller: recCtrl),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: durCtrl,
+                    keyboardType: TextInputType.number,
+                    textDirection: TextDirection.ltr,
+                    decoration: const InputDecoration(labelText: 'مدة العمل (بالدقائق)'),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton(
+                    onPressed: () async {
+                      if (summaryCtrl.text.trim().isEmpty) return;
+                      final partsSummary = dispatchedParts.isEmpty
+                          ? partsCtrl.text.trim()
+                          : [
+                              ...dispatchedParts.map((p) {
+                                final pid = (p['id'] as num).toInt();
+                                final used = usedMap[pid] ?? 0;
+                                final disp = (p['dispatched_qty'] as num).toInt();
+                                return '${p['item_name']}: مستخدم $used من $disp';
+                              }),
+                              if (partsCtrl.text.trim().isNotEmpty) partsCtrl.text.trim(),
+                            ].join(' • ');
 
-                  if (dispatchedParts.isNotEmpty) {
-                    final usages = dispatchedParts.map((p) {
-                      final pid = (p['id'] as num).toInt();
-                      final used = int.tryParse(usedCtrls[pid]!.text.trim()) ?? 0;
-                      return {'part_id': pid, 'used_qty': used};
-                    }).toList();
-                    try {
-                      await widget.api.recordTicketPartsUsage(widget.ticketId, usages: usages);
-                    } catch (_) {}
-                  }
+                      if (dispatchedParts.isNotEmpty) {
+                        final usages = dispatchedParts
+                            .map((p) => {
+                                  'part_id': (p['id'] as num).toInt(),
+                                  'used_qty': usedMap[(p['id'] as num).toInt()] ?? 0,
+                                })
+                            .toList();
+                        try {
+                          await widget.api.recordTicketPartsUsage(widget.ticketId, usages: usages);
+                        } catch (_) {}
+                      }
 
-                  await widget.api.addTaskReport(widget.ticketId, {
-                    'summary': summaryCtrl.text.trim(),
-                    'parts_used': partsSummary,
-                    'recommendations': recCtrl.text.trim(),
-                    'duration_minutes': int.tryParse(durCtrl.text) ?? 0,
-                    'client_status': 'مكتمل',
-                  });
-                  if (ctx.mounted) Navigator.pop(ctx, true);
-                },
-                child: const Text('حفظ وإرسال التقرير للمشرف'),
+                      await widget.api.addTaskReport(widget.ticketId, {
+                        'summary': summaryCtrl.text.trim(),
+                        'parts_used': partsSummary,
+                        'recommendations': recCtrl.text.trim(),
+                        'duration_minutes': int.tryParse(durCtrl.text) ?? 0,
+                        'client_status': 'مكتمل',
+                      });
+                      if (ctx.mounted) Navigator.pop(ctx, true);
+                    },
+                    child: const Text('حفظ وإرسال التقرير للمشرف'),
+                  ),
+                ],
               ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
     if (saved == true) _load();
