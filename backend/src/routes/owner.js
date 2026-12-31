@@ -56,7 +56,8 @@ function wipeOperationalTables(db, keepEmployeeId) {
     'registration_requests',
     'device_tokens',
     'inventory_items',
-    'work_zones',
+    'geofence_zones',
+    'password_reset_requests',
     'departments',
     'shifts',
   ];

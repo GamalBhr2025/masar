@@ -56,7 +56,7 @@ export function createApp({ dbPath, seed = process.env.SEED_DEMO === 'true' } = 
       status: 'ok',
       service: 'masar-api',
       name: lic.company_name || 'مسار',
-      version: '2.26.0',
+      version: '2.27.0',
       license_valid: lic.valid,
       read_only: lic.read_only,
       timestamp: new Date().toISOString(),

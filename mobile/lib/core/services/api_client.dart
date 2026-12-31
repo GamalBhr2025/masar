@@ -628,21 +628,50 @@ class MasarApiClient {
     return (data['message'] as String?) ?? 'تم تسجيل الحضور';
   }
 
-  Future<String> reviewOutsideAttendance(int attendanceId, {required String decision, String reviewNote = ''}) async {
+  Future<String> reviewOutsideAttendance(
+    int attendanceId, {
+    required String decision,
+    String reviewNote = '',
+    String kind = 'check_in',
+  }) async {
     if (_demo != null) {
       return _demo!.reviewOutsideAttendance(attendanceId, decision: decision, reviewNote: reviewNote);
     }
     final data = await _request('POST', '/api/attendance/$attendanceId/review-outside', body: {
       'decision': decision,
       'review_note': reviewNote,
+      'kind': kind,
     });
     return (data['message'] as String?) ?? 'تمت المراجعة';
   }
 
-  Future<String> checkOut() async {
+  Future<String> checkOut({double? lat, double? lng, String? outsideReason}) async {
     if (_demo != null) return _demo!.checkOut();
-    final data = await _request('POST', '/api/attendance/check-out');
+    final data = await _request('POST', '/api/attendance/check-out', body: {
+      'lat': ?lat,
+      'lng': ?lng,
+      if (outsideReason != null && outsideReason.trim().isNotEmpty) 'outside_reason': outsideReason.trim(),
+    });
     return (data['message'] as String?) ?? 'تم تسجيل الانصراف';
+  }
+
+  Future<Map<String, dynamic>> getAttendanceRules() async {
+    final data = await _request('GET', '/api/attendance/rules');
+    return Map<String, dynamic>.from((data['rules'] as Map?) ?? {});
+  }
+
+  Future<Map<String, dynamic>> updateAttendanceRules({
+    required String latestCheckInTime,
+    required String latestCheckOutTime,
+    required bool enforceCheckoutZone,
+    required int timezoneOffsetMinutes,
+  }) async {
+    return _request('PUT', '/api/attendance/rules', body: {
+      'latest_check_in_time': latestCheckInTime.trim(),
+      'latest_check_out_time': latestCheckOutTime.trim(),
+      'enforce_checkout_zone': enforceCheckoutZone,
+      'timezone_offset_minutes': timezoneOffsetMinutes,
+    });
   }
 
   Future<List<InternalRequest>> getInternalRequests() async {

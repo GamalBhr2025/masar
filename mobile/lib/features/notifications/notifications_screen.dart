@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/models.dart';
 import '../../core/services/api_client.dart';
 import '../../core/theme/app_theme.dart';
+import '../auth/registration_requests_screen.dart';
 import '../../core/widgets/common_widgets.dart';
 
 class NotificationsScreen extends StatefulWidget {
@@ -111,7 +112,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                           return Card(
                             color: n.isRead ? AppColors.surface : AppColors.infoSoft.withValues(alpha: 0.45),
                             child: ListTile(
-                              onTap: () => _markOne(n),
+                              onTap: () {
+                                _markOne(n);
+                                if (n.title.contains('طلب تسجيل')) {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => RegistrationRequestsScreen(api: widget.api),
+                                    ),
+                                  );
+                                }
+                              },
                               leading: CircleAvatar(
                                 backgroundColor: c.withValues(alpha: 0.14),
                                 child: Icon(_iconFor(n.kind), color: c, size: 20),

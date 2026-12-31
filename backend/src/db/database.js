@@ -403,6 +403,17 @@ export function migrate(db) {
   ensureColumn(db, 'clients', 'business_type', "TEXT DEFAULT ''");
   ensureColumn(db, 'registration_requests', 'business_type', "TEXT DEFAULT ''");
   ensureColumn(db, 'employees', 'is_owner', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'attendance', 'pending_reason_type', "TEXT DEFAULT ''");
+  ensureColumn(db, 'attendance', 'check_out_lat', 'REAL');
+  ensureColumn(db, 'attendance', 'check_out_lng', 'REAL');
+  ensureColumn(db, 'attendance', 'check_out_distance_meters', 'INTEGER');
+  ensureColumn(db, 'attendance', 'check_out_within_zone', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn(db, 'attendance', 'check_out_approval_status', "TEXT NOT NULL DEFAULT 'approved'");
+  ensureColumn(db, 'attendance', 'check_out_outside_reason', "TEXT DEFAULT ''");
+  ensureColumn(db, 'attendance', 'check_out_pending_reason_type', "TEXT DEFAULT ''");
+  ensureColumn(db, 'attendance', 'check_out_review_note', "TEXT DEFAULT ''");
+  ensureColumn(db, 'attendance', 'check_out_reviewed_by', 'INTEGER');
+  ensureColumn(db, 'attendance', 'check_out_reviewed_at', 'TEXT');
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS task_spare_parts (

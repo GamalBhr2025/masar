@@ -13,6 +13,7 @@ import '../notifications/notifications_screen.dart';
 import '../permissions/permissions_screen.dart';
 import '../auth/password_reset_requests_screen.dart';
 import '../auth/registration_requests_screen.dart';
+import '../settings/attendance_rules_screen.dart';
 import '../settings/license_screen.dart';
 import '../settings/owner_control_screen.dart';
 import '../settings/storage_backup_screen.dart';
@@ -42,6 +43,8 @@ class MoreScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final isMgr = currentUser.isManager;
     final isAdmin = currentUser.role == 'admin';
+    final canApproveRegs = currentUser.isOwner || currentUser.permissions['approve_registrations'] == true;
+    final canManageZone = currentUser.isOwner || currentUser.can('manage_geofence');
     final canDepts = (isMgr || currentUser.can('manage_departments')) && uiSettings.managerShowDepartments;
     final canRequests = isMgr
         ? uiSettings.managerShowRequests
@@ -100,6 +103,30 @@ class MoreScreen extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 10),
+        if (canManageZone) ...[
+          _MenuCard(
+            icon: Icons.edit_location_alt_rounded,
+            color: AppColors.primary,
+            title: 'إعدادات الحضور والانصراف والزون',
+            subtitle: 'تحديد زون الشركة على GPS وأقصى وقت للحضور والانصراف',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => AttendanceRulesScreen(api: api)),
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+        if (canApproveRegs) ...[
+          _MenuCard(
+            icon: Icons.person_add_alt_1_outlined,
+            color: AppColors.warning,
+            title: 'طلبات تسجيل الحسابات الجديدة',
+            subtitle: 'مراجعة طلبات المستخدمين والعملاء وتحديد الصلاحيات',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => RegistrationRequestsScreen(api: api)),
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
         if (isAdmin) ...[
           _MenuCard(
             icon: Icons.vpn_key_rounded,
@@ -108,16 +135,6 @@ class MoreScreen extends StatelessWidget {
             subtitle: 'معرّف السيرفر، الأيام المتبقية، وتجديد الرخصة',
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => LicenseScreen(api: api)),
-            ),
-          ),
-          const SizedBox(height: 10),
-          _MenuCard(
-            icon: Icons.person_add_alt_1_outlined,
-            color: AppColors.warning,
-            title: 'طلبات تسجيل الحسابات الجديدة',
-            subtitle: 'مراجعة طلبات المستخدمين والعملاء وتحديد الصلاحيات',
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => RegistrationRequestsScreen(api: api)),
             ),
           ),
           const SizedBox(height: 10),

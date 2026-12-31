@@ -328,8 +328,16 @@ export function registerEmployeeRoutes(router) {
     }
 
     const base = defaultPermissionsForRole(existing.role);
+    const prevParsed = existing.permissions_json ? (() => { try { return JSON.parse(existing.permissions_json); } catch { return {}; } })() : {};
     const clean = { ...base };
     for (const key of ALL_PERMISSION_KEYS) {
+      if (key === 'approve_registrations' && !ctx.user.is_owner) {
+        if (typeof incoming[key] === 'boolean' && incoming[key] !== Boolean(prevParsed[key])) {
+          throw new HttpError(403, 'صلاحية تفعيل الحسابات الجديدة يتحكم بها المالك فقط');
+        }
+        clean[key] = Boolean(prevParsed[key]);
+        continue;
+      }
       if (typeof incoming[key] === 'boolean') {
         clean[key] = incoming[key];
       }

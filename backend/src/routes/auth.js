@@ -1,5 +1,5 @@
 import { createNotification } from '../db/database.js';
-import { requireAuth, requireRoles, sanitizeEmployee } from '../middleware/auth.js';
+import { requireAuth, requirePermission, requireRoles, sanitizeEmployee } from '../middleware/auth.js';
 import { hashPassword, signJwt, verifyPassword } from '../utils/crypto.js';
 import { HttpError, nowIso, readJsonBody, requireFields, sendJson } from '../utils/http.js';
 import { ALL_PERMISSION_KEYS, defaultPermissionsForRole } from '../utils/permissions.js';
@@ -68,8 +68,18 @@ export function registerAuthRoutes(router) {
       );
 
     const newId = Number(info.lastInsertRowid);
-    const admins = ctx.db.prepare("SELECT id FROM employees WHERE role = 'admin'").all();
-    for (const a of admins) {
+    const candidates = ctx.db.prepare("SELECT id, is_owner, permissions_json FROM employees WHERE status != 'inactive'").all();
+    for (const a of candidates) {
+      let allowed = Boolean(a.is_owner);
+      if (!allowed && a.permissions_json) {
+        try {
+          const p = JSON.parse(a.permissions_json);
+          allowed = p.approve_registrations === true;
+        } catch {
+          allowed = false;
+        }
+      }
+      if (!allowed) continue;
       createNotification(ctx.db, {
         employeeId: a.id,
         title: accountType === 'client'
@@ -102,7 +112,7 @@ export function registerAuthRoutes(router) {
     });
   });
 
-  router.get('/api/registration-requests', requireAuth, requireRoles('admin'), (ctx) => {
+  router.get('/api/registration-requests', requireAuth, requirePermission('approve_registrations'), (ctx) => {
     const requests = ctx.db
       .prepare(`
         SELECT r.id, r.full_name, r.email, r.phone, r.job_title, r.requested_department_id,
@@ -119,7 +129,7 @@ export function registerAuthRoutes(router) {
     sendJson(ctx.res, 200, { requests });
   });
 
-  router.post('/api/registration-requests/:id/review', requireAuth, requireRoles('admin'), async (ctx) => {
+  router.post('/api/registration-requests/:id/review', requireAuth, requirePermission('approve_registrations'), async (ctx) => {
     const id = Number(ctx.params.id);
     const reqRow = ctx.db.prepare('SELECT * FROM registration_requests WHERE id = ?').get(id);
     if (!reqRow) throw new HttpError(404, 'طلب التسجيل غير موجود');

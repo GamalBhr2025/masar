@@ -45,6 +45,112 @@ export function registerAttendanceRoutes(router) {
     sendJson(ctx.res, 200, { zone, message: 'تم حفظ نطاق الحضور للشركة بنجاح' });
   });
 
+  function getAttendanceRules(db) {
+    const defaults = {
+      latest_check_in_time: '', // HH:MM (empty = disabled)
+      latest_check_out_time: '', // HH:MM (empty = disabled)
+      enforce_checkout_zone: true,
+      timezone_offset_minutes: 120, // Egypt UTC+2 default
+    };
+    const row = db.prepare("SELECT value_json FROM app_settings WHERE key = 'attendance_rules'").get();
+    if (!row) return defaults;
+    try {
+      const parsed = JSON.parse(row.value_json);
+      return {
+        latest_check_in_time: typeof parsed?.latest_check_in_time === 'string' ? parsed.latest_check_in_time.trim() : '',
+        latest_check_out_time: typeof parsed?.latest_check_out_time === 'string' ? parsed.latest_check_out_time.trim() : '',
+        enforce_checkout_zone: parsed?.enforce_checkout_zone !== false,
+        timezone_offset_minutes: Number.isFinite(Number(parsed?.timezone_offset_minutes))
+          ? Number(parsed.timezone_offset_minutes)
+          : 120,
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  function isPastLocalTime(nowDate, hhmm, offsetMinutes = 120) {
+    if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return false;
+    const [th, tm] = hhmm.split(':').map(Number);
+    const localMs = nowDate.getTime() + offsetMinutes * 60_000;
+    const local = new Date(localMs);
+    const curMin = local.getUTCHours() * 60 + local.getUTCMinutes();
+    const targetMin = th * 60 + tm;
+    return curMin > targetMin;
+  }
+
+  function notifyAttendanceReviewers(db, actorId, title, body, referenceId) {
+    const candidates = db
+      .prepare(`
+        SELECT e.id, e.role, e.is_owner, e.permissions_json, d.settings_json AS department_settings_json
+        FROM employees e
+        LEFT JOIN departments d ON d.id = e.department_id
+        WHERE e.id != ? AND e.status != 'inactive'
+      `)
+      .all(actorId);
+    for (const c of candidates) {
+      let canApprove = c.is_owner === 1 || c.role === 'admin' || c.role === 'supervisor';
+      if (!canApprove) {
+        try {
+          const p = c.permissions_json ? JSON.parse(c.permissions_json) : {};
+          const ds = c.department_settings_json ? JSON.parse(c.department_settings_json) : {};
+          canApprove = p.approve_outside_attendance === true || ds.approve_outside_attendance === true;
+        } catch {
+          canApprove = false;
+        }
+      }
+      if (canApprove) {
+        createNotification(db, {
+          employeeId: c.id,
+          title,
+          body,
+          kind: 'attendance',
+          referenceId,
+        });
+      }
+    }
+  }
+
+  function applyOfficialShiftTime(baseIso, hhmm, offsetMinutes = 120) {
+    if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return baseIso;
+    const [sh, sm] = hhmm.split(':').map(Number);
+    const d = new Date(new Date(baseIso).getTime() + offsetMinutes * 60_000);
+    d.setUTCHours(sh, sm, 0, 0);
+    return new Date(d.getTime() - offsetMinutes * 60_000).toISOString();
+  }
+
+  router.get('/api/attendance/rules', requireAuth, (ctx) => {
+    sendJson(ctx.res, 200, { rules: getAttendanceRules(ctx.db) });
+  });
+
+  router.put('/api/attendance/rules', requireAuth, requirePermission('manage_geofence'), async (ctx) => {
+    const body = await readJsonBody(ctx.req);
+    const current = getAttendanceRules(ctx.db);
+    const cleanTime = (v, fallback) => {
+      if (v === undefined) return fallback;
+      const s = String(v || '').trim();
+      if (!s) return '';
+      if (!/^\d{2}:\d{2}$/.test(s)) {
+        throw new HttpError(400, `صيغة الوقت غير صالحة (${s}) — استخدم الصيغة HH:MM مثل 09:30`);
+      }
+      return s;
+    };
+    const next = {
+      latest_check_in_time: cleanTime(body.latest_check_in_time, current.latest_check_in_time),
+      latest_check_out_time: cleanTime(body.latest_check_out_time, current.latest_check_out_time),
+      enforce_checkout_zone: body.enforce_checkout_zone !== undefined ? Boolean(body.enforce_checkout_zone) : current.enforce_checkout_zone,
+      timezone_offset_minutes: body.timezone_offset_minutes !== undefined
+        ? Math.max(-720, Math.min(840, Number(body.timezone_offset_minutes) || 0))
+        : current.timezone_offset_minutes,
+    };
+    ctx.db.prepare(`
+      INSERT INTO app_settings (key, value_json, updated_at)
+      VALUES ('attendance_rules', ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+    `).run(JSON.stringify(next), nowIso());
+    sendJson(ctx.res, 200, { rules: next, message: 'تم حفظ قواعد أوقات الحضور والانصراف بنجاح' });
+  });
+
   router.get('/api/attendance', requireAuth, (ctx) => {
     const workDate = ctx.query.date || todayIsoDate();
     const myOnly = ctx.query.mine === 'true';
@@ -114,8 +220,8 @@ export function registerAttendanceRoutes(router) {
             JOIN employees e ON e.id = a.employee_id
             LEFT JOIN departments d ON d.id = e.department_id
             LEFT JOIN shifts s ON s.id = e.shift_id
-            WHERE a.approval_status = 'pending' AND a.within_zone = 0
-            ORDER BY a.check_in DESC
+            WHERE a.approval_status = 'pending' OR a.check_out_approval_status = 'pending'
+            ORDER BY COALESCE(a.check_out, a.check_in) DESC
           `)
           .all()
       : [];
@@ -123,6 +229,7 @@ export function registerAttendanceRoutes(router) {
     sendJson(ctx.res, 200, {
       date: workDate,
       zone: zone || null,
+      rules: getAttendanceRules(ctx.db),
       myToday: todayMine || null,
       myHistory,
       outsidePending,
@@ -176,6 +283,10 @@ export function registerAttendanceRoutes(router) {
     let checkInLng = null;
     const outsideReason = String(body.outside_reason || '').trim();
 
+    const rules = getAttendanceRules(ctx.db);
+    const now = new Date();
+    const isLateCutoff = isPastLocalTime(now, rules.latest_check_in_time, rules.timezone_offset_minutes);
+
     if (zone) {
       if (body.lat === undefined || body.lng === undefined) {
         throw new HttpError(400, 'يجب إرسال الموقع الجغرافي (lat/lng) للتحقق من نطاق الشركة');
@@ -191,18 +302,35 @@ export function registerAttendanceRoutes(router) {
         throw new HttpError(
           403,
           `أنت خارج نطاق الشركة المحدد (${zone.name}). المسافة الحالية: ${distanceMeters} م والمسموح: ${zone.radius_meters} م. يمكنك إرسال طلب حضور استثنائي بكتابة السبب.`,
-          { distance_meters: distanceMeters, radius_meters: zone.radius_meters }
+          { distance_meters: distanceMeters, radius_meters: zone.radius_meters, pending_required: true, reason_type: 'outside_zone' }
         );
       }
     }
 
-    const now = new Date();
+    if (isLateCutoff && !outsideReason) {
+      throw new HttpError(
+        403,
+        `تجاوزت أقصى وقت مسموح لتسجيل الحضور (${rules.latest_check_in_time}). يرجى كتابة سبب التأخير لإرسال الطلب لموافقة المدير.`,
+        { pending_required: true, reason_type: !withinZone ? 'both' : 'late_check_in' }
+      );
+    }
+
     let status = 'present';
     let approvalStatus = 'approved';
+    let pendingReasonType = '';
 
-    if (!withinZone) {
+    if (!withinZone && isLateCutoff) {
       status = 'pending_approval';
       approvalStatus = 'pending';
+      pendingReasonType = 'both';
+    } else if (!withinZone) {
+      status = 'pending_approval';
+      approvalStatus = 'pending';
+      pendingReasonType = 'outside_zone';
+    } else if (isLateCutoff) {
+      status = 'pending_approval';
+      approvalStatus = 'pending';
+      pendingReasonType = 'late_check_in';
     } else if (ctx.user.shift_start_time) {
       const [sh, sm] = ctx.user.shift_start_time.split(':').map(Number);
       const shiftStart = new Date(now);
@@ -219,13 +347,13 @@ export function registerAttendanceRoutes(router) {
           UPDATE attendance
           SET check_in = ?, status = ?, check_in_lat = ?, check_in_lng = ?,
               distance_meters = ?, within_zone = ?, zone_name = ?,
-              approval_status = ?, outside_reason = ?, notes = ?
+              approval_status = ?, outside_reason = ?, pending_reason_type = ?, notes = ?
           WHERE id = ?
         `)
         .run(
           now.toISOString(), status, checkInLat, checkInLng,
           distanceMeters, withinZone, zone?.name || '',
-          approvalStatus, outsideReason, String(body.notes || '').trim(), existing.id
+          approvalStatus, outsideReason, pendingReasonType, String(body.notes || '').trim(), existing.id
         );
     } else {
       ctx.db
@@ -233,13 +361,13 @@ export function registerAttendanceRoutes(router) {
           INSERT INTO attendance
             (employee_id, work_date, check_in, status, work_minutes,
              check_in_lat, check_in_lng, distance_meters, within_zone, zone_name,
-             approval_status, outside_reason, notes)
-          VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+             approval_status, outside_reason, pending_reason_type, notes)
+          VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
         .run(
           ctx.user.id, today, now.toISOString(), status,
           checkInLat, checkInLng, distanceMeters, withinZone, zone?.name || '',
-          approvalStatus, outsideReason, String(body.notes || '').trim()
+          approvalStatus, outsideReason, pendingReasonType, String(body.notes || '').trim()
         );
     }
 
@@ -247,43 +375,25 @@ export function registerAttendanceRoutes(router) {
       .prepare('SELECT * FROM attendance WHERE employee_id = ? AND work_date = ?')
       .get(ctx.user.id, today);
 
-    if (!withinZone) {
-      const candidates = ctx.db
-        .prepare(`
-          SELECT e.id, e.role, e.permissions_json, d.settings_json AS department_settings_json
-          FROM employees e
-          LEFT JOIN departments d ON d.id = e.department_id
-          WHERE e.id != ? AND e.status != 'inactive'
-        `)
-        .all(ctx.user.id);
-
-      for (const c of candidates) {
-        let canApprove = c.role === 'admin' || c.role === 'supervisor';
-        if (!canApprove) {
-          try {
-            const p = c.permissions_json ? JSON.parse(c.permissions_json) : {};
-            const ds = c.department_settings_json ? JSON.parse(c.department_settings_json) : {};
-            canApprove = p.approve_outside_attendance === true || ds.approve_outside_attendance === true;
-          } catch {
-            canApprove = false;
-          }
-        }
-        if (canApprove) {
-          createNotification(ctx.db, {
-            employeeId: c.id,
-            title: `طلب حضور خارج النطاق — ${ctx.user.full_name}`,
-            body: `المسافة: ${distanceMeters} م • السبب: ${outsideReason}`,
-            kind: 'attendance',
-            referenceId: record.id,
-          });
-        }
-      }
+    if (approvalStatus === 'pending') {
+      const reasonLabel = pendingReasonType === 'both'
+        ? 'خارج النطاق وبعد أقصى وقت'
+        : pendingReasonType === 'late_check_in'
+          ? `بعد أقصى وقت (${rules.latest_check_in_time})`
+          : `خارج النطاق (${distanceMeters} م)`;
+      notifyAttendanceReviewers(
+        ctx.db,
+        ctx.user.id,
+        `طلب حضور معلّق — ${ctx.user.full_name}`,
+        `${reasonLabel} • السبب: ${outsideReason}`,
+        record.id,
+      );
     }
 
     sendJson(ctx.res, 201, {
       record,
-      message: !withinZone
-        ? `تم إرسال طلب الحضور خارج النطاق للمراجعة (${distanceMeters} م) وسيتم إشعار الإدارة والمحاسب.`
+      message: approvalStatus === 'pending'
+        ? 'تم إرسال طلب الحضور كمعلّق بانتظار موافقة المدير والمحاسب.'
         : status === 'late'
           ? `تم تسجيل الحضور (متأخر) داخل النطاق — ${distanceMeters ?? 0} م`
           : `تم تسجيل الحضور داخل نطاق الشركة بنجاح — ${distanceMeters ?? 0} م`,
@@ -294,7 +404,7 @@ export function registerAttendanceRoutes(router) {
     const id = Number(ctx.params.id);
     const existing = ctx.db
       .prepare(`
-        SELECT a.*, s.start_time AS shift_start_time, s.grace_minutes AS shift_grace_minutes
+        SELECT a.*, s.start_time AS shift_start_time, s.end_time AS shift_end_time, s.grace_minutes AS shift_grace_minutes
         FROM attendance a
         JOIN employees e ON e.id = a.employee_id
         LEFT JOIN shifts s ON s.id = e.shift_id
@@ -302,22 +412,79 @@ export function registerAttendanceRoutes(router) {
       `)
       .get(id);
     if (!existing) throw new HttpError(404, 'سجل الحضور غير موجود');
+
+    const body = await readJsonBody(ctx.req);
+    requireFields(body, ['decision']);
+    const kind = body.kind === 'check_out' ? 'check_out' : 'check_in';
+    const rawDecision = String(body.decision);
+    const decisionMap = {
+      approve: 'approve_actual',
+      approve_real: 'approve_actual',
+      approve_actual: 'approve_actual',
+      approve_official: 'approve_official',
+      reject: 'reject',
+    };
+    const decision = decisionMap[rawDecision];
+    if (!decision) {
+      throw new HttpError(400, 'قرار المراجعة غير صالح');
+    }
+    const reviewNote = String(body.review_note || '').trim();
+    if (decision === 'reject' && !reviewNote) {
+      throw new HttpError(400, 'يجب كتابة سبب الرفض ليظهر للموظف');
+    }
+    const now = nowIso();
+    const rules = getAttendanceRules(ctx.db);
+
+    if (kind === 'check_out') {
+      if (existing.check_out_approval_status !== 'pending') {
+        throw new HttpError(409, 'تمت مراجعة طلب الانصراف مسبقاً');
+      }
+      let finalCheckOut = existing.check_out;
+      let nextApproval = decision === 'reject' ? 'rejected' : 'approved';
+      if (decision === 'approve_official' && existing.check_out) {
+        finalCheckOut = applyOfficialShiftTime(existing.check_out, existing.shift_end_time || '16:30', rules.timezone_offset_minutes);
+      }
+      const workMinutes = existing.check_in && finalCheckOut
+        ? Math.max(0, Math.round((new Date(finalCheckOut).getTime() - new Date(existing.check_in).getTime()) / 60_000))
+        : existing.work_minutes;
+      ctx.db.prepare(`
+        UPDATE attendance
+        SET check_out = ?, work_minutes = ?, check_out_approval_status = ?,
+            check_out_reviewed_by = ?, check_out_review_note = ?, check_out_reviewed_at = ?
+        WHERE id = ?
+      `).run(finalCheckOut, workMinutes, nextApproval, ctx.user.id, reviewNote, now, id);
+
+      createNotification(ctx.db, {
+        employeeId: existing.employee_id,
+        title: decision === 'reject'
+          ? 'تم رفض طلب الانصراف المعلّق'
+          : decision === 'approve_official'
+            ? 'تم اعتماد الانصراف بالوقت الرسمي للوردية'
+            : 'تم اعتماد الانصراف بالوقت الفعلي',
+        body: reviewNote || 'تم تحديث حالة انصرافك.',
+        kind: 'attendance',
+        referenceId: id,
+      });
+
+      const updated = ctx.db.prepare('SELECT * FROM attendance WHERE id = ?').get(id);
+      return sendJson(ctx.res, 200, {
+        record: updated,
+        message: decision === 'reject'
+          ? 'تم رفض طلب الانصراف وإرسال السبب للموظف'
+          : decision === 'approve_official'
+            ? 'تم اعتماد الانصراف بالوقت الرسمي للوردية'
+            : 'تم اعتماد الانصراف بالوقت الفعلي',
+      });
+    }
+
     if (existing.approval_status !== 'pending') {
       throw new HttpError(409, 'تمت مراجعة هذا الطلب مسبقاً');
     }
 
-    const body = await readJsonBody(ctx.req);
-    requireFields(body, ['decision']);
-    const decision = String(body.decision);
-    if (!['approve', 'reject'].includes(decision)) {
-      throw new HttpError(400, 'قرار المراجعة غير صالح');
-    }
-    const reviewNote = String(body.review_note || '').trim();
-    const now = nowIso();
-
     let nextStatus = 'absent';
     let nextApproval = 'rejected';
-    if (decision === 'approve') {
+    let finalCheckIn = existing.check_in;
+    if (decision === 'approve_actual') {
       nextApproval = 'approved';
       nextStatus = 'present';
       if (existing.shift_start_time && existing.check_in) {
@@ -330,22 +497,30 @@ export function registerAttendanceRoutes(router) {
           nextStatus = 'late';
         }
       }
+    } else if (decision === 'approve_official') {
+      nextApproval = 'approved';
+      nextStatus = 'present';
+      if (existing.check_in) {
+        finalCheckIn = applyOfficialShiftTime(existing.check_in, existing.shift_start_time || '08:30', rules.timezone_offset_minutes);
+      }
     }
 
     ctx.db
       .prepare(`
         UPDATE attendance
-        SET status = ?, approval_status = ?, reviewed_by = ?, review_note = ?, reviewed_at = ?
+        SET check_in = ?, status = ?, approval_status = ?, reviewed_by = ?, review_note = ?, reviewed_at = ?
         WHERE id = ?
       `)
-      .run(nextStatus, nextApproval, ctx.user.id, reviewNote, now, id);
+      .run(finalCheckIn, nextStatus, nextApproval, ctx.user.id, reviewNote, now, id);
 
     createNotification(ctx.db, {
       employeeId: existing.employee_id,
-      title: decision === 'approve'
-        ? 'تم اعتماد حضورك خارج النطاق'
-        : 'تم رفض طلب الحضور خارج النطاق (تسجيل غياب)',
-      body: reviewNote || (decision === 'approve' ? 'تم احتساب وقت حضورك الحقيقي.' : 'تم احتساب اليوم غياباً بقرار الإدارة.'),
+      title: decision === 'reject'
+        ? 'تم رفض طلب الحضور المعلّق (تسجيل غياب)'
+        : decision === 'approve_official'
+          ? 'تم اعتماد حضورك بالوقت الرسمي للوردية'
+          : 'تم اعتماد حضورك بالوقت الفعلي',
+      body: reviewNote || (decision === 'approve_actual' ? 'تم احتساب وقت حضورك الحقيقي.' : 'تم احتساب الوقت الرسمي.'),
       kind: 'attendance',
       referenceId: id,
     });
@@ -363,13 +538,16 @@ export function registerAttendanceRoutes(router) {
 
     sendJson(ctx.res, 200, {
       record: updated,
-      message: decision === 'approve'
-        ? 'تمت الموافقة واعتماد وقت الحضور الحقيقي'
-        : 'تم الرفض وتسجيل اليوم كغياب',
+      message: decision === 'reject'
+        ? 'تم الرفض وتسجيل اليوم كغياب مع إرسال السبب'
+        : decision === 'approve_official'
+          ? 'تم اعتماد الحضور بالوقت الرسمي للوردية'
+          : 'تمت الموافقة واعتماد وقت الحضور الحقيقي',
     });
   });
 
   router.post('/api/attendance/check-out', requireAuth, async (ctx) => {
+    const body = await readJsonBody(ctx.req).catch(() => ({}));
     const today = todayIsoDate();
     const existing = ctx.db
       .prepare('SELECT * FROM attendance WHERE employee_id = ? AND work_date = ?')
@@ -382,16 +560,97 @@ export function registerAttendanceRoutes(router) {
       throw new HttpError(409, 'تم تسجيل انصرافك لهذا اليوم مسبقاً');
     }
 
+    const rules = getAttendanceRules(ctx.db);
     const now = new Date();
+    const zone = ctx.db
+      .prepare('SELECT * FROM geofence_zones WHERE is_active = 1 ORDER BY id ASC LIMIT 1')
+      .get();
+    const outsideReason = String(body.outside_reason || '').trim();
+
+    let coLat = null;
+    let coLng = null;
+    let coDist = null;
+    let coWithin = 1;
+    if (zone && rules.enforce_checkout_zone && body.lat !== undefined && body.lng !== undefined) {
+      coLat = Number(body.lat);
+      coLng = Number(body.lng);
+      if (isValidCoord(coLat, coLng)) {
+        coDist = haversineMeters(coLat, coLng, zone.lat, zone.lng);
+        coWithin = coDist <= zone.radius_meters ? 1 : 0;
+        if (!coWithin && !outsideReason) {
+          throw new HttpError(
+            403,
+            `أنت خارج نطاق الشركة عند الانصراف (${zone.name}). المسافة: ${coDist} م والمسموح: ${zone.radius_meters} م. اكتب السبب لإرسال طلب انصراف معلّق.`,
+            { distance_meters: coDist, radius_meters: zone.radius_meters, pending_required: true, reason_type: 'outside_zone' },
+          );
+        }
+      }
+    }
+
+    const isLateOut = isPastLocalTime(now, rules.latest_check_out_time, rules.timezone_offset_minutes);
+    if (isLateOut && !outsideReason) {
+      throw new HttpError(
+        403,
+        `تجاوزت أقصى وقت مسموح لتسجيل الانصراف (${rules.latest_check_out_time}). يرجى كتابة السبب لإرساله لموافقة المدير.`,
+        { pending_required: true, reason_type: !coWithin ? 'both' : 'late_check_out' },
+      );
+    }
+
+    let coApproval = 'approved';
+    let coReasonType = '';
+    if (!coWithin && isLateOut) {
+      coApproval = 'pending';
+      coReasonType = 'both';
+    } else if (!coWithin) {
+      coApproval = 'pending';
+      coReasonType = 'outside_zone';
+    } else if (isLateOut) {
+      coApproval = 'pending';
+      coReasonType = 'late_check_out';
+    }
+
     const checkInMs = new Date(existing.check_in).getTime();
     const workMinutes = Math.max(0, Math.round((now.getTime() - checkInMs) / 60_000));
 
     ctx.db
-      .prepare('UPDATE attendance SET check_out = ?, work_minutes = ? WHERE id = ?')
-      .run(now.toISOString(), workMinutes, existing.id);
+      .prepare(`
+        UPDATE attendance
+        SET check_out = ?, work_minutes = ?,
+            check_out_lat = ?, check_out_lng = ?, check_out_distance_meters = ?,
+            check_out_within_zone = ?, check_out_approval_status = ?,
+            check_out_outside_reason = ?, check_out_pending_reason_type = ?
+        WHERE id = ?
+      `)
+      .run(
+        now.toISOString(), workMinutes,
+        coLat, coLng, coDist,
+        coWithin, coApproval,
+        outsideReason, coReasonType,
+        existing.id,
+      );
+
+    if (coApproval === 'pending') {
+      const label = coReasonType === 'both'
+        ? 'خارج النطاق وبعد أقصى وقت للانصراف'
+        : coReasonType === 'late_check_out'
+          ? `بعد أقصى وقت للانصراف (${rules.latest_check_out_time})`
+          : `خارج النطاق عند الانصراف (${coDist} م)`;
+      notifyAttendanceReviewers(
+        ctx.db,
+        ctx.user.id,
+        `طلب انصراف معلّق — ${ctx.user.full_name}`,
+        `${label} • السبب: ${outsideReason}`,
+        existing.id,
+      );
+    }
 
     const record = ctx.db.prepare('SELECT * FROM attendance WHERE id = ?').get(existing.id);
-    sendJson(ctx.res, 200, { record, message: 'تم تسجيل الانصراف بنجاح' });
+    sendJson(ctx.res, 200, {
+      record,
+      message: coApproval === 'pending'
+        ? 'تم تسجيل الانصراف كطلب معلّق بانتظار موافقة المدير.'
+        : 'تم تسجيل الانصراف بنجاح',
+    });
   });
 
   function canManageSchedule(user) {

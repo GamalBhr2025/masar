@@ -40,7 +40,7 @@ async function api(path, { method = 'GET', token, body } = {}) {
 test('health v2 and login for admin/supervisor/agent', async () => {
   const health = await api('/api/health');
   assert.equal(health.status, 200);
-  assert.equal(health.data.version, '2.26.0');
+  assert.equal(health.data.version, '2.27.0');
 
   const a = await api('/api/auth/login', {
     method: 'POST',
@@ -214,7 +214,7 @@ test('internal department requests and transfer between departments', async () =
 test('per-employee permission toggle grants view_map dynamically', async () => {
   const defs = await api('/api/permissions/definitions', { token: adminToken });
   assert.equal(defs.status, 200);
-  assert.equal(defs.data.permissions.length, 14);
+  assert.equal(defs.data.permissions.length, 15);
 
   const updated = await api('/api/employees/3/permissions', {
     method: 'PUT',
@@ -1489,6 +1489,113 @@ test('v2.26.0: owner emergency password recovery via Ed25519 code & user forgot-
     body: { email: 'agent@masar.local', password: 'TempUser#99' },
   });
   assert.equal(agentLogin.status, 200);
+});
+
+test('v2.27.0: owner-only approve_registrations lock, attendance cutoff rules, and check-out pending review', async () => {
+  // Fresh login as owner
+  const ownerLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'owner.recovered@masar.local', password: 'RecoveredPassword#1' },
+  });
+  assert.equal(ownerLogin.status, 200);
+  const ownerTok = ownerLogin.data.token;
+
+  // Fresh login as supervisor
+  const supLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'supervisor@masar.local', password: 'Masar@2026' },
+  });
+  const supTok = supLogin.data.token;
+
+  // Supervisor cannot access registration requests without approve_registrations
+  const regDenied = await api('/api/registration-requests', { token: supTok });
+  assert.equal(regDenied.status, 403);
+
+  // Non-owner with manage_permissions cannot grant approve_registrations
+  const nonOwnerAdmin = await api('/api/employees', {
+    method: 'POST',
+    token: ownerTok,
+    body: {
+      full_name: 'مدير ثاني',
+      email: 'admin2@masar.local',
+      password: 'Password#123',
+      role: 'admin',
+      job_title: 'مدير عمليات',
+    },
+  });
+  assert.equal(nonOwnerAdmin.status, 201);
+  const a2Login = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'admin2@masar.local', password: 'Password#123' },
+  });
+  const a2Tok = a2Login.data.token;
+  assert.equal((await api('/api/registration-requests', { token: a2Tok })).status, 403);
+  const hijack = await api(`/api/employees/${nonOwnerAdmin.data.employee.id}/permissions`, {
+    method: 'PUT',
+    token: a2Tok,
+    body: { permissions: { approve_registrations: true } },
+  });
+  assert.equal(hijack.status, 403);
+
+  // Owner grants approve_registrations -> now allowed; then revokes -> denied again
+  const grant = await api(`/api/employees/${nonOwnerAdmin.data.employee.id}/permissions`, {
+    method: 'PUT',
+    token: ownerTok,
+    body: { permissions: { approve_registrations: true } },
+  });
+  assert.equal(grant.status, 200);
+  assert.equal((await api('/api/registration-requests', { token: a2Tok })).status, 200);
+
+  // Attendance rules: save tight cutoffs (00:00 forces pending after midnight)
+  const rulesRes = await api('/api/attendance/rules', {
+    method: 'PUT',
+    token: ownerTok,
+    body: { latest_check_in_time: '00:00', latest_check_out_time: '00:00', enforce_checkout_zone: true },
+  });
+  assert.equal(rulesRes.status, 200);
+  assert.equal(rulesRes.data.rules.latest_check_in_time, '00:00');
+
+  // New employee checks in past cutoff -> blocked without reason, pending with reason
+  const empTok = a2Tok;
+  const noReasonIn = await api('/api/attendance/check-in', {
+    method: 'POST',
+    token: empTok,
+    body: { lat: 30.0444, lng: 31.2357 },
+  });
+  assert.equal(noReasonIn.status, 403);
+
+  const pendingIn = await api('/api/attendance/check-in', {
+    method: 'POST',
+    token: empTok,
+    body: { lat: 30.0444, lng: 31.2357, outside_reason: 'زحمة طريق' },
+  });
+  assert.equal(pendingIn.status, 201);
+  assert.equal(pendingIn.data.record.approval_status, 'pending');
+  assert.equal(pendingIn.data.record.pending_reason_type, 'late_check_in');
+
+  // Reject without reason is blocked
+  const badReject = await api(`/api/attendance/${pendingIn.data.record.id}/review-outside`, {
+    method: 'POST',
+    token: ownerTok,
+    body: { decision: 'reject' },
+  });
+  assert.equal(badReject.status, 400);
+
+  // Approve at official shift time
+  const offIn = await api(`/api/attendance/${pendingIn.data.record.id}/review-outside`, {
+    method: 'POST',
+    token: ownerTok,
+    body: { decision: 'approve_official', review_note: 'تم اعتماد وقت بداية الوردية' },
+  });
+  assert.equal(offIn.status, 200);
+  assert.equal(offIn.data.record.approval_status, 'approved');
+
+  // Reset rules back to disabled for clean state
+  await api('/api/attendance/rules', {
+    method: 'PUT',
+    token: ownerTok,
+    body: { latest_check_in_time: '', latest_check_out_time: '' },
+  });
 });
 
 
