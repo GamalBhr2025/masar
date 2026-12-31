@@ -54,12 +54,14 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
 
   Future<void> _openApproveSheet(RegistrationRequest req) async {
     int? deptId = req.requestedDepartmentId ?? _depts.firstOrNull?.id;
-    int? shiftId = _shifts.firstOrNull?.id ?? 1;
+    int? shiftId = _shifts.firstOrNull?.id;
     String role = 'agent';
     final perms = <String, bool>{
       for (final d in _permDefs) d.key: d.key == 'accept_reject_tasks' || d.key == 'manage_internal_requests',
     };
     final noteCtrl = TextEditingController();
+    bool submitting = false;
+    String? sheetError;
 
     final ok = await showModalBottomSheet<bool>(
       context: context,
@@ -89,11 +91,12 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
                     DropdownMenuItem(value: 'agent', child: Text('موظف / فني / محاسب')),
                     DropdownMenuItem(value: 'supervisor', child: Text('مشرف فريق')),
                     DropdownMenuItem(value: 'admin', child: Text('مدير نظام')),
+                    DropdownMenuItem(value: 'client', child: Text('عميل')),
                   ],
                   onChanged: (v) => setS(() => role = v ?? 'agent'),
                 ),
                 const SizedBox(height: 10),
-                if (_depts.isNotEmpty)
+                if (role != 'client' && _depts.isNotEmpty)
                   DropdownButtonFormField<int?>(
                     initialValue: deptId,
                     decoration: const InputDecoration(labelText: 'القسم'),
@@ -102,8 +105,8 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
                         .toList(),
                     onChanged: (v) => setS(() => deptId = v),
                   ),
-                const SizedBox(height: 10),
-                if (_shifts.isNotEmpty)
+                if (role != 'client' && _shifts.isNotEmpty) ...[
+                  const SizedBox(height: 10),
                   DropdownButtonFormField<int?>(
                     initialValue: shiftId,
                     decoration: const InputDecoration(labelText: 'الوردية'),
@@ -112,39 +115,76 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
                         .toList(),
                     onChanged: (v) => setS(() => shiftId = v),
                   ),
-                const SizedBox(height: 10),
-                const Text('الصلاحيات الممنوحة:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                ..._permDefs.map((def) => SwitchListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(def.label, style: const TextStyle(fontSize: 13)),
-                      value: role == 'admin' ? true : (perms[def.key] ?? false),
-                      onChanged: role == 'admin' ? null : (v) => setS(() => perms[def.key] = v),
-                    )),
+                ],
+                if (role != 'client') ...[
+                  const SizedBox(height: 10),
+                  const Text('الصلاحيات الممنوحة:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                  ..._permDefs.map((def) => SwitchListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(def.label, style: const TextStyle(fontSize: 13)),
+                        value: role == 'admin' && def.key != 'approve_registrations' ? true : (perms[def.key] ?? false),
+                        onChanged: (role == 'admin' && def.key != 'approve_registrations')
+                            ? null
+                            : (v) => setS(() => perms[def.key] = v),
+                      )),
+                ],
                 TextField(
                   controller: noteCtrl,
                   decoration: const InputDecoration(labelText: 'ملاحظة الإدارة (اختياري)'),
                 ),
+                if (sheetError != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.dangerSoft,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(sheetError!, style: const TextStyle(color: AppColors.danger, fontSize: 13)),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 FilledButton.icon(
                   style: FilledButton.styleFrom(backgroundColor: AppColors.success),
-                  onPressed: () async {
-                    final msg = await widget.api.reviewRegistrationRequest(
-                      req.id,
-                      decision: 'approve',
-                      role: role,
-                      departmentId: deptId,
-                      shiftId: shiftId,
-                      permissions: perms,
-                      reviewNote: noteCtrl.text.trim(),
-                    );
-                    if (ctx.mounted) {
-                      ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(msg)));
-                      Navigator.pop(ctx, true);
-                    }
-                  },
-                  icon: const Icon(Icons.check_circle_outline_rounded),
-                  label: const Text('اعتماد الطلب وتفعيل الحساب'),
+                  onPressed: submitting
+                      ? null
+                      : () async {
+                          setS(() {
+                            submitting = true;
+                            sheetError = null;
+                          });
+                          try {
+                            final msg = await widget.api.reviewRegistrationRequest(
+                              req.id,
+                              decision: 'approve',
+                              role: role,
+                              departmentId: role == 'client' ? null : deptId,
+                              shiftId: role == 'client' ? null : shiftId,
+                              permissions: role == 'client' ? const {} : perms,
+                              reviewNote: noteCtrl.text.trim(),
+                            );
+                            if (ctx.mounted) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                SnackBar(content: Text(msg), backgroundColor: AppColors.success),
+                              );
+                              Navigator.pop(ctx, true);
+                            }
+                          } catch (e) {
+                            setS(() {
+                              submitting = false;
+                              sheetError = e.toString();
+                            });
+                          }
+                        },
+                  icon: submitting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.check_circle_outline_rounded),
+                  label: Text(submitting ? 'جاري اعتماد الطلب...' : 'اعتماد الطلب وتفعيل الحساب'),
                 ),
               ],
             ),
@@ -176,14 +216,23 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
       ),
     );
     if (ok == true) {
-      final msg = await widget.api.reviewRegistrationRequest(
-        req.id,
-        decision: 'reject',
-        reviewNote: noteCtrl.text.trim(),
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-      _load();
+      try {
+        final msg = await widget.api.reviewRegistrationRequest(
+          req.id,
+          decision: 'reject',
+          reviewNote: noteCtrl.text.trim(),
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg), backgroundColor: AppColors.success),
+        );
+        _load();
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+        );
+      }
     }
   }
 

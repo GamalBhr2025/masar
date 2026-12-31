@@ -170,13 +170,26 @@ export function registerAuthRoutes(router) {
       }
     }
     const role = isClient ? 'client' : (['admin', 'supervisor', 'agent'].includes(body.role) ? body.role : 'agent');
-    const departmentId = isClient ? null : (body.department_id ? Number(body.department_id) : (reqRow.requested_department_id || null));
-    const shiftId = isClient ? null : (body.shift_id ? Number(body.shift_id) : 1);
+    let departmentId = isClient ? null : (body.department_id ? Number(body.department_id) : (reqRow.requested_department_id || null));
+    if (departmentId) {
+      const deptOk = ctx.db.prepare('SELECT id FROM departments WHERE id = ?').get(departmentId);
+      if (!deptOk) departmentId = null;
+    }
+    let shiftId = isClient ? null : (body.shift_id ? Number(body.shift_id) : null);
+    if (shiftId) {
+      const shiftOk = ctx.db.prepare('SELECT id FROM shifts WHERE id = ?').get(shiftId);
+      if (!shiftOk) shiftId = null;
+    }
+    if (!isClient && !shiftId) {
+      const firstShift = ctx.db.prepare('SELECT id FROM shifts ORDER BY id ASC LIMIT 1').get();
+      shiftId = firstShift ? Number(firstShift.id) : null;
+    }
     const basePerms = isClient
       ? Object.fromEntries(ALL_PERMISSION_KEYS.map((k) => [k, false]))
       : defaultPermissionsForRole(role);
     if (!isClient && body.permissions && typeof body.permissions === 'object') {
       for (const k of ALL_PERMISSION_KEYS) {
+        if (k === 'approve_registrations' && !ctx.user.is_owner) continue;
         if (typeof body.permissions[k] === 'boolean') basePerms[k] = body.permissions[k];
       }
     }

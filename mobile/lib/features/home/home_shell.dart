@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../../core/models/models.dart';
 import '../../core/services/api_client.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common_widgets.dart';
 import '../more/more_screen.dart';
 import '../attendance/attendance_screen.dart';
@@ -8,6 +9,7 @@ import '../client/client_home_screen.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../departments/internal_requests_screen.dart';
 import '../help/help_assistant_screen.dart';
+import '../help/voice_command_sheet.dart';
 import '../map/tracking_map_screen.dart';
 import '../notifications/notifications_screen.dart';
 import '../settings/theme_presets_screen.dart';
@@ -326,6 +328,20 @@ class _HomeShellState extends State<HomeShell> {
         ],
       ),
       body: IndexedStack(index: safeIndex, children: pages),
+      floatingActionButton: FloatingActionButton.small(
+        heroTag: 'masar_voice_assistant_fab',
+        tooltip: 'المساعد الذكي الصوتي',
+        backgroundColor: AppColors.primary,
+        foregroundColor: Colors.white,
+        onPressed: () => VoiceCommandSheet.open(
+          context,
+          api: widget.api,
+          currentUser: user,
+          currentScreenKey: currentScreenKey,
+          onNavigateTab: handleNavigateScreen,
+        ),
+        child: const Icon(Icons.mic_rounded),
+      ),
       bottomNavigationBar: destinations.length >= 2
           ? NavigationBar(
               selectedIndex: safeIndex,
