@@ -32,9 +32,9 @@ class _CommandOption {
 }
 
 /// "رفيق مسار" — Smart Arabic (Egyptian & MSA) voice command assistant.
-/// Features a built-in microphone (speech_to_text), exact whole-word weighted
-/// scoring (so "مخزون" never matches "زون"), disambiguation choices when
-/// ambiguous, and direct launch of VoiceTaskWizardSheet for creating full tasks.
+/// v2.31.0: NEVER auto-executes on pause/finalResult. Supports continuous
+/// multi-sentence dictation (append mode), quick clear button, and only
+/// executes once the user reviews the text and explicitly confirms.
 class VoiceCommandSheet extends StatefulWidget {
   final MasarApiClient api;
   final Employee currentUser;
@@ -77,6 +77,7 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
   final _speech = SpeechToText();
   final _ctrl = TextEditingController();
   bool _listening = false;
+  String _baseText = '';
   String _voiceStatus = '';
   String _feedback = '';
   List<_CommandOption> _suggestions = const [];
@@ -93,9 +94,10 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
       await _speech.stop();
       setState(() {
         _listening = false;
-        _voiceStatus = 'تم إيقاف الاستماع.';
+        _voiceStatus = _ctrl.text.trim().isNotEmpty
+            ? 'تم الإيقاف. يمكنك إكمال الكلام أو الضغط على «تأكيد وتنفيذ الأمر الآن».'
+            : 'تم إيقاف الاستماع.';
       });
-      if (_ctrl.text.trim().isNotEmpty) _execute(_ctrl.text);
       return;
     }
 
@@ -110,7 +112,12 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
       onStatus: (s) {
         if (!mounted) return;
         if (s == 'done' || s == 'notListening') {
-          setState(() => _listening = false);
+          setState(() {
+            _listening = false;
+            if (_ctrl.text.trim().isNotEmpty) {
+              _voiceStatus = 'توقف الاستماع مؤقتاً — اضغط الميكروفون لإكمال كلامك أو اضغط «تأكيد وتنفيذ الأمر الآن».';
+            }
+          });
         }
       },
     );
@@ -121,27 +128,48 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
       return;
     }
 
+    // Preserve previous dictated text so user can dictate multiple sentences
+    _baseText = _ctrl.text.trim();
+
     setState(() {
       _listening = true;
       _feedback = '';
       _suggestions = const [];
-      _voiceStatus = 'جاري الاستماع بالعربية... تحدّث الآن';
+      _voiceStatus = _baseText.isEmpty
+          ? 'جاري الاستماع بالعربية... تحدّث الآن'
+          : 'جاري الاستماع للإضافة على كلامك السابق...';
     });
 
     await _speech.listen(
       listenOptions: SpeechListenOptions(partialResults: true, localeId: 'ar_EG'),
       onResult: (res) {
         if (!mounted) return;
-        setState(() => _ctrl.text = res.recognizedWords);
-        if (res.finalResult && res.recognizedWords.trim().isNotEmpty) {
-          setState(() {
+        final words = res.recognizedWords.trim();
+        final combined = _baseText.isEmpty
+            ? words
+            : (words.isEmpty ? _baseText : '$_baseText $words');
+        setState(() {
+          _ctrl.text = combined;
+          _ctrl.selection = TextSelection.collapsed(offset: _ctrl.text.length);
+          if (res.finalResult) {
             _listening = false;
-            _voiceStatus = '';
-          });
-          _execute(res.recognizedWords);
-        }
+            _voiceStatus = 'تم التقاط كلامك — راجعه ثم اضغط «تأكيد وتنفيذ الأمر الآن» (أو اضغط الميكروفون للإضافة).';
+          }
+        });
       },
     );
+  }
+
+  void _clearAll() {
+    if (_listening) _speech.stop();
+    setState(() {
+      _listening = false;
+      _baseText = '';
+      _ctrl.clear();
+      _voiceStatus = '';
+      _feedback = '';
+      _suggestions = const [];
+    });
   }
 
   String _norm(String s) => s
@@ -199,6 +227,11 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
   }
 
   void _execute(String raw) {
+    if (_listening) {
+      _speech.stop();
+      setState(() => _listening = false);
+    }
+
     final q = _norm(raw);
     if (q.isEmpty) {
       setState(() {
@@ -219,7 +252,7 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
       }
     }
 
-    // 0) Create NEW task by voice (high priority when "عميل"/"مهمة جديدة"/"افتح مهمة")
+    // 0) Create NEW task by voice
     var createTaskScore = _score(
       q,
       toks,
@@ -506,7 +539,7 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
                     children: [
                       Text('رفيق مسار', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
                       Text(
-                        'اضغط زر الميكروفون وتحدّث مباشرة بالعربية أو اكتب أمرك.',
+                        'تحدّث كما تريد حتى تنتهي تماماً، ولن أنفّذ أي أمر إلا بعد تأكيدك.',
                         style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
                       ),
                     ],
@@ -545,7 +578,7 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
             Text(
               _voiceStatus.isNotEmpty
                   ? _voiceStatus
-                  : (_listening ? 'جاري الاستماع...' : 'اضغط على الميكروفون للتحدث مع رفيق مسار'),
+                  : (_listening ? 'جاري الاستماع...' : 'اضغط الميكروفون للتحدث (يمكنك التوقف والإكمال بحرية)'),
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 12.5,
@@ -556,14 +589,16 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
             const SizedBox(height: 12),
             TextField(
               controller: _ctrl,
-              textInputAction: TextInputAction.send,
-              onSubmitted: _execute,
+              maxLines: 3,
+              minLines: 1,
+              textInputAction: TextInputAction.done,
               decoration: InputDecoration(
-                hintText: 'مثال: افتح مهمة جديدة باسم العميل شركة النور...',
+                hintText: 'سيظهر كلامك هنا لتراجعه قبل التنفيذ...',
                 prefixIcon: const Icon(Icons.edit_note_rounded, color: AppColors.primary),
                 suffixIcon: IconButton(
-                  icon: const Icon(Icons.send_rounded, color: AppColors.primary),
-                  onPressed: () => _execute(_ctrl.text),
+                  tooltip: 'مسح النص',
+                  icon: const Icon(Icons.delete_outline_rounded, color: AppColors.danger),
+                  onPressed: _clearAll,
                 ),
               ),
             ),
@@ -590,6 +625,12 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
                   )),
             ],
             const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: () => _execute(_ctrl.text),
+              icon: const Icon(Icons.check_circle_outline_rounded),
+              label: const Text('تأكيد وتنفيذ الأمر الآن'),
+            ),
+            const SizedBox(height: 12),
             const Text('أوامر سريعة:', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.textSecondary)),
             const SizedBox(height: 8),
             Wrap(
@@ -602,12 +643,6 @@ class _VoiceCommandSheetState extends State<VoiceCommandSheet> {
                         onPressed: () => _execute(cmd),
                       ))
                   .toList(),
-            ),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: () => _execute(_ctrl.text),
-              icon: const Icon(Icons.auto_awesome_rounded),
-              label: const Text('تنفيذ الأمر الآن'),
             ),
           ],
         ),

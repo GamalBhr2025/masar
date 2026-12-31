@@ -189,14 +189,15 @@ class _VoiceTaskWizardSheetState extends State<VoiceTaskWizardSheet> {
     });
   }
 
+  String _baseText = '';
+
   Future<void> _toggleMic() async {
     if (_listening) {
       await _speech.stop();
       setState(() {
         _listening = false;
-        _statusText = 'تم إيقاف التسجيل.';
+        _statusText = 'تم إيقاف التسجيل — اضغط ✨ لتحليل النص أو الميكروفون لإكمال كلامك.';
       });
-      _parseTranscript(_rawCtrl.text);
       return;
     }
 
@@ -211,8 +212,12 @@ class _VoiceTaskWizardSheetState extends State<VoiceTaskWizardSheet> {
       onStatus: (s) {
         if (!mounted) return;
         if (s == 'done' || s == 'notListening') {
-          setState(() => _listening = false);
-          _parseTranscript(_rawCtrl.text);
+          setState(() {
+            _listening = false;
+            if (_rawCtrl.text.trim().isNotEmpty) {
+              _statusText = 'توقف الاستماع مؤقتاً — اضغط الميكروفون للإضافة أو ✨ لتحليل النص.';
+            }
+          });
         }
       },
     );
@@ -222,16 +227,28 @@ class _VoiceTaskWizardSheetState extends State<VoiceTaskWizardSheet> {
       return;
     }
 
+    _baseText = _rawCtrl.text.trim();
     setState(() {
       _listening = true;
-      _statusText = 'جاري الاستماع بالعربية... تحدّث الآن';
+      _statusText = _baseText.isEmpty
+          ? 'جاري الاستماع بالعربية... تحدّث الآن'
+          : 'جاري الاستماع للإضافة على كلامك السابق...';
     });
     await _speech.listen(
       listenOptions: SpeechListenOptions(partialResults: true, localeId: 'ar_EG'),
       onResult: (res) {
         if (!mounted) return;
+        final words = res.recognizedWords.trim();
+        final combined = _baseText.isEmpty
+            ? words
+            : (words.isEmpty ? _baseText : '$_baseText $words');
         setState(() {
-          _rawCtrl.text = res.recognizedWords;
+          _rawCtrl.text = combined;
+          _rawCtrl.selection = TextSelection.collapsed(offset: _rawCtrl.text.length);
+          if (res.finalResult) {
+            _listening = false;
+            _statusText = 'تم التقاط كلامك — اضغط الميكروفون للإكمال أو ✨ لتحليل النص.';
+          }
         });
       },
     );
