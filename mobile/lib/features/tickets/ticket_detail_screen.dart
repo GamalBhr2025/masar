@@ -5,6 +5,7 @@ import '../../core/services/location_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common_widgets.dart';
 import '../../core/widgets/map_location_picker.dart';
+import 'task_parts_section.dart';
 
 class TicketDetailScreen extends StatefulWidget {
   final MasarApiClient api;
@@ -1058,6 +1059,13 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
                                 ),
                               ),
                             ),
+                          ),
+                          const SizedBox(height: 10),
+                          TaskPartsSection(
+                            api: widget.api,
+                            ticketId: widget.ticketId,
+                            currentUser: widget.currentUser,
+                            employees: _employees,
                           ),
                         ],
                       ),

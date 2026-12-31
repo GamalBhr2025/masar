@@ -40,7 +40,7 @@ async function api(path, { method = 'GET', token, body } = {}) {
 test('health v2 and login for admin/supervisor/agent', async () => {
   const health = await api('/api/health');
   assert.equal(health.status, 200);
-  assert.equal(health.data.version, '2.19.0');
+  assert.equal(health.data.version, '2.20.0');
 
   const a = await api('/api/auth/login', {
     method: 'POST',
@@ -1164,6 +1164,70 @@ test('v2.19.0: client business_type & branch managers, monitor reports, theme li
   assert.ok((await appRes.text()).includes('PWA v2.19'));
   assert.equal((await fetch(`${baseUrl}/manifest.webmanifest`)).status, 200);
   assert.equal((await fetch(`${baseUrl}/sw.js`)).status, 200);
+});
+
+test('v2.20.0: task spare parts dispatch, tech usage report, return reconciliation, and stock restoration', async () => {
+  const inv0 = await api('/api/inventory', { token: supervisorToken });
+  const item = inv0.data.items.find((i) => i.quantity >= 5);
+  assert.ok(item, 'Need an inventory item with qty >= 5');
+  const initialQty = item.quantity;
+
+  const ticketsRes = await api('/api/tickets', { token: supervisorToken });
+  const tk = ticketsRes.data.tickets[0];
+  assert.ok(tk);
+
+  // Dispatch 3 units (shared or to agent 3)
+  const disp = await api(`/api/tickets/${tk.id}/parts`, {
+    method: 'POST',
+    token: supervisorToken,
+    body: { inventory_item_id: item.id, dispatched_qty: 3, assigned_to: 3, note: 'عهدة تركيب' },
+  });
+  assert.equal(disp.status, 201);
+  assert.equal(disp.data.summary.total_dispatched, 3);
+  const partId = disp.data.part_id;
+
+  // Verify stock deducted immediately
+  const inv1 = await api('/api/inventory', { token: supervisorToken });
+  assert.equal(inv1.data.items.find((i) => i.id === item.id).quantity, initialQty - 3);
+
+  // Reject over-dispatching beyond available stock
+  const badDisp = await api(`/api/tickets/${tk.id}/parts`, {
+    method: 'POST',
+    token: supervisorToken,
+    body: { inventory_item_id: item.id, dispatched_qty: initialQty + 50 },
+  });
+  assert.equal(badDisp.status, 400);
+
+  // Technician records 2 used -> 1 returned automatically
+  const usage = await api(`/api/tickets/${tk.id}/parts/usage`, {
+    method: 'POST',
+    token: agentToken,
+    body: { usages: [{ part_id: partId, used_qty: 2, note: 'تم تركيب قطعتين' }] },
+  });
+  assert.equal(usage.status, 200);
+  assert.equal(usage.data.summary.total_used, 2);
+  assert.equal(usage.data.summary.total_returned, 1);
+  assert.equal(usage.data.summary.pending_returns, 1);
+
+  // Supervisor approves return -> 1 unit added back to inventory
+  const appr = await api(`/api/tickets/${tk.id}/parts/approve-return`, {
+    method: 'POST',
+    token: supervisorToken,
+  });
+  assert.equal(appr.status, 200);
+  assert.equal(appr.data.returned_added_to_stock, 1);
+  assert.equal(appr.data.summary.pending_returns, 0);
+
+  const inv2 = await api('/api/inventory', { token: supervisorToken });
+  assert.equal(inv2.data.items.find((i) => i.id === item.id).quantity, initialQty - 2);
+
+  // Second approve-return call is idempotent (0 added again)
+  const appr2 = await api(`/api/tickets/${tk.id}/parts/approve-return`, {
+    method: 'POST',
+    token: supervisorToken,
+  });
+  assert.equal(appr2.status, 200);
+  assert.equal(appr2.data.returned_added_to_stock, 0);
 });
 
 

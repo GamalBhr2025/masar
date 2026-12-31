@@ -2697,5 +2697,119 @@ class MasarDemoBackend {
     };
     return {'config': _themeCfg, 'message': 'تم حفظ إعدادات قوالب التصميم بنجاح'};
   }
+
+  // v2.20.0: Task Spare Parts Dispatch, Usage & Return Reconciliation
+  final List<Map<String, dynamic>> _taskParts = [];
+  int _nextTaskPartId = 1;
+
+  Map<String, dynamic> getTicketParts(int ticketId) {
+    final rows = _taskParts.where((p) => p['ticket_id'] == ticketId).toList();
+    int td = 0, tu = 0, tr = 0, pr = 0;
+    for (final r in rows) {
+      final d = (r['dispatched_qty'] as num).toInt();
+      final u = (r['used_qty'] as num).toInt();
+      final ret = (d - u).clamp(0, d);
+      td += d;
+      tu += u;
+      tr += ret;
+      if (r['return_approved'] != true && ret > 0) pr += ret;
+    }
+    return {
+      'parts': rows,
+      'summary': {
+        'total_dispatched': td,
+        'total_used': tu,
+        'total_returned': tr,
+        'pending_returns': pr,
+      },
+    };
+  }
+
+  Map<String, dynamic> dispatchTicketPart(
+    int ticketId, {
+    required int inventoryItemId,
+    required int dispatchedQty,
+    int? assignedTo,
+    String note = '',
+  }) {
+    final idx = _inventory.indexWhere((i) => i['id'] == inventoryItemId);
+    if (idx == -1) throw Exception('الصنف غير موجود في المخزون');
+    final inv = _inventory[idx];
+    final stock = (inv['quantity'] as num).toInt();
+    if (stock < dispatchedQty) {
+      throw Exception('الرصيد المتاح ($stock) غير كافٍ لصرف $dispatchedQty');
+    }
+    _inventory[idx] = {...inv, 'quantity': stock - dispatchedQty};
+    final emp = assignedTo == null ? null : _employees.where((e) => e.id == assignedTo).firstOrNull;
+    _taskParts.add({
+      'id': _nextTaskPartId++,
+      'ticket_id': ticketId,
+      'inventory_item_id': inventoryItemId,
+      'sku': inv['sku'],
+      'item_name': inv['name'],
+      'unit_label': inv['unit_label'] ?? 'قطعة',
+      'assigned_to': assignedTo,
+      'assigned_name': emp?.fullName,
+      'is_shared': assignedTo == null,
+      'dispatched_qty': dispatchedQty,
+      'used_qty': 0,
+      'returned_qty': dispatchedQty,
+      'return_approved': false,
+      'note': note,
+    });
+    return {
+      ...getTicketParts(ticketId),
+      'message': 'تم صرف $dispatchedQty من «${inv['name']}» للمهمة',
+    };
+  }
+
+  Map<String, dynamic> recordTicketPartsUsage(
+    int ticketId, {
+    required List<Map<String, dynamic>> usages,
+  }) {
+    for (final u in usages) {
+      final pid = (u['part_id'] as num?)?.toInt();
+      final idx = _taskParts.indexWhere((p) => p['id'] == pid && p['ticket_id'] == ticketId);
+      if (idx == -1) continue;
+      final row = _taskParts[idx];
+      final disp = (row['dispatched_qty'] as num).toInt();
+      final used = ((u['used_qty'] as num?)?.toInt() ?? 0).clamp(0, disp);
+      _taskParts[idx] = {
+        ...row,
+        'used_qty': used,
+        'returned_qty': disp - used,
+        'note': (u['note'] as String?) ?? row['note'],
+      };
+    }
+    return {
+      ...getTicketParts(ticketId),
+      'message': 'تم تسجيل قطع الغيار المستخدمة وحساب الراجع تلقائياً',
+    };
+  }
+
+  Map<String, dynamic> approveTicketPartsReturn(int ticketId) {
+    int restored = 0;
+    for (int i = 0; i < _taskParts.length; i++) {
+      final row = _taskParts[i];
+      if (row['ticket_id'] != ticketId || row['return_approved'] == true) continue;
+      final ret = ((row['dispatched_qty'] as num).toInt() - (row['used_qty'] as num).toInt()).clamp(0, 99999);
+      if (ret > 0) {
+        final invIdx = _inventory.indexWhere((it) => it['id'] == row['inventory_item_id']);
+        if (invIdx != -1) {
+          final inv = _inventory[invIdx];
+          _inventory[invIdx] = {...inv, 'quantity': (inv['quantity'] as num).toInt() + ret};
+        }
+        restored += ret;
+      }
+      _taskParts[i] = {...row, 'returned_qty': ret, 'return_approved': true};
+    }
+    return {
+      'returned_added_to_stock': restored,
+      ...getTicketParts(ticketId),
+      'message': restored > 0
+          ? 'تم اعتماد المطابقة وإرجاع $restored قطعة إلى رصيد المخزون'
+          : 'تم اعتماد مطابقة قطع الغيار (لا يوجد مرتجع)',
+    };
+  }
 }
 

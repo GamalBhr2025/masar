@@ -14,6 +14,7 @@ import { registerExtrasRoutes } from './routes/extras.js';
 import { registerHelpRoutes } from './routes/help.js';
 import { registerV219Routes } from './routes/v219.js';
 import { registerPwaRoutes } from './routes/pwa.js';
+import { registerTaskPartsRoutes } from './routes/task_parts.js';
 import { requireAuth, requireRoles } from './middleware/auth.js';
 import { hashPassword } from './utils/crypto.js';
 import { getLicenseStatus, saveLicenseKey } from './utils/license.js';
@@ -49,7 +50,7 @@ export function createApp({ dbPath, seed = process.env.SEED_DEMO !== 'false' } =
       status: 'ok',
       service: 'masar-api',
       name: lic.company_name || 'مسار',
-      version: '2.19.0',
+      version: '2.20.0',
       license_valid: lic.valid,
       read_only: lic.read_only,
       timestamp: new Date().toISOString(),
@@ -82,6 +83,7 @@ export function createApp({ dbPath, seed = process.env.SEED_DEMO !== 'false' } =
   registerHelpRoutes(router);
   registerV219Routes(router);
   registerPwaRoutes(router);
+  registerTaskPartsRoutes(router);
 
   const server = http.createServer(async (req, res) => {
     setCorsHeaders(res);

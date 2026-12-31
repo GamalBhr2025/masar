@@ -1063,5 +1063,52 @@ class MasarApiClient {
       'allow_user_switch': allowUserSwitch,
     });
   }
+
+  // v2.20.0: Task Spare Parts Dispatch, Usage & Return Reconciliation
+  Future<Map<String, dynamic>> getTicketParts(int ticketId) async {
+    if (_demo != null) return _demo!.getTicketParts(ticketId);
+    return _request('GET', '/api/tickets/$ticketId/parts');
+  }
+
+  Future<Map<String, dynamic>> dispatchTicketPart(
+    int ticketId, {
+    required int inventoryItemId,
+    required int dispatchedQty,
+    int? assignedTo,
+    String note = '',
+  }) async {
+    if (_demo != null) {
+      return _demo!.dispatchTicketPart(
+        ticketId,
+        inventoryItemId: inventoryItemId,
+        dispatchedQty: dispatchedQty,
+        assignedTo: assignedTo,
+        note: note,
+      );
+    }
+    return _request('POST', '/api/tickets/$ticketId/parts', body: {
+      'inventory_item_id': inventoryItemId,
+      'dispatched_qty': dispatchedQty,
+      'assigned_to': ?assignedTo,
+      'note': note,
+    });
+  }
+
+  Future<Map<String, dynamic>> recordTicketPartsUsage(
+    int ticketId, {
+    required List<Map<String, dynamic>> usages,
+  }) async {
+    if (_demo != null) {
+      return _demo!.recordTicketPartsUsage(ticketId, usages: usages);
+    }
+    return _request('POST', '/api/tickets/$ticketId/parts/usage', body: {
+      'usages': usages,
+    });
+  }
+
+  Future<Map<String, dynamic>> approveTicketPartsReturn(int ticketId) async {
+    if (_demo != null) return _demo!.approveTicketPartsReturn(ticketId);
+    return _request('POST', '/api/tickets/$ticketId/parts/approve-return');
+  }
 }
 

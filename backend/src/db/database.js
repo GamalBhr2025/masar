@@ -403,6 +403,21 @@ export function migrate(db) {
   ensureColumn(db, 'registration_requests', 'business_type', "TEXT DEFAULT ''");
 
   db.exec(`
+    CREATE TABLE IF NOT EXISTS task_spare_parts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+      inventory_item_id INTEGER NOT NULL REFERENCES inventory_items(id) ON DELETE CASCADE,
+      assigned_to INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      dispatched_qty INTEGER NOT NULL,
+      used_qty INTEGER NOT NULL DEFAULT 0,
+      returned_qty INTEGER NOT NULL DEFAULT 0,
+      return_approved INTEGER NOT NULL DEFAULT 0,
+      approved_by INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      approved_at TEXT,
+      note TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS monitor_reports (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
