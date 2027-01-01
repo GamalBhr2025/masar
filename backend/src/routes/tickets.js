@@ -14,6 +14,8 @@ export const VALID_FIELD_STATUSES = [
   'paused_later',
   'completed',
   'departed',
+  'returning_to_company',
+  'returned_to_company',
 ];
 
 function safeParseArray(str) {
@@ -537,13 +539,40 @@ export function registerTicketRoutes(router) {
         updates.push('resolved_at = ?');
         params.push(now);
       }
+    } else if (nextStatus === 'returning_to_company') {
+      updates.push('returning_started_at = ?', 'returned_to_company_at = NULL');
+      params.push(now);
+      const rawEta = body.return_eta_minutes;
+      if (rawEta !== undefined && rawEta !== null && rawEta !== '') {
+        const eta = Math.round(Number(rawEta));
+        if (Number.isFinite(eta) && eta > 0 && eta <= 600) {
+          updates.push('return_eta_minutes = ?');
+          params.push(eta);
+        }
+      }
+      if (!existing.departed_at) {
+        updates.push('departed_at = ?');
+        params.push(now);
+      }
+    } else if (nextStatus === 'returned_to_company') {
+      updates.push('returned_to_company_at = ?', 'return_eta_minutes = 0');
+      params.push(now);
     }
 
     params.push(id);
     ctx.db.prepare(`UPDATE tickets SET ${updates.join(', ')} WHERE id = ?`).run(...params);
 
     // Record exact movement checkpoint ONLY on task transition events (no background polling)
-    const checkpointEvents = ['started_trip', 'arrived', 'work_started', 'paused_later', 'completed', 'departed'];
+    const checkpointEvents = [
+      'started_trip',
+      'arrived',
+      'work_started',
+      'paused_later',
+      'completed',
+      'departed',
+      'returning_to_company',
+      'returned_to_company',
+    ];
     if (checkpointEvents.includes(nextStatus) && body.lat !== undefined && body.lng !== undefined) {
       const pLat = Number(body.lat);
       const pLng = Number(body.lng);

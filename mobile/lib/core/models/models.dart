@@ -1280,3 +1280,219 @@ class UiSettings {
     return UiSettings(map);
   }
 }
+
+class LiveOfficeMember {
+  final int employeeId;
+  final String fullName;
+  final String jobTitle;
+  final String departmentName;
+  final String avatarColor;
+  final String? checkInAt;
+  final String status;
+  final bool withinZone;
+  final String approvalStatus;
+  final String zoneName;
+  final int? distanceMeters;
+  final bool returnedFromField;
+
+  const LiveOfficeMember({
+    required this.employeeId,
+    required this.fullName,
+    required this.jobTitle,
+    required this.departmentName,
+    required this.avatarColor,
+    this.checkInAt,
+    required this.status,
+    required this.withinZone,
+    required this.approvalStatus,
+    required this.zoneName,
+    this.distanceMeters,
+    this.returnedFromField = false,
+  });
+
+  factory LiveOfficeMember.fromJson(Map<String, dynamic> j) => LiveOfficeMember(
+        employeeId: (j['employee_id'] as num?)?.toInt() ?? 0,
+        fullName: (j['full_name'] as String?) ?? '',
+        jobTitle: (j['job_title'] as String?) ?? '',
+        departmentName: (j['department_name'] as String?) ?? '',
+        avatarColor: (j['avatar_color'] as String?) ?? '#047857',
+        checkInAt: j['check_in_at'] as String?,
+        status: (j['status'] as String?) ?? 'present',
+        withinZone: j['within_zone'] == true || j['within_zone'] == 1,
+        approvalStatus: (j['approval_status'] as String?) ?? 'approved',
+        zoneName: (j['zone_name'] as String?) ?? '',
+        distanceMeters: (j['distance_meters'] as num?)?.toInt(),
+        returnedFromField: j['returned_from_field'] == true,
+      );
+}
+
+class LiveTaskMember {
+  final int employeeId;
+  final String fullName;
+  final String jobTitle;
+  final String departmentName;
+  final String avatarColor;
+  final int ticketId;
+  final String ticketNumber;
+  final String title;
+  final String clientName;
+  final String clientAddress;
+  final String fieldStatus;
+  final String priority;
+  final String? startedTripAt;
+  final String? arrivedAt;
+  final String? workStartedAt;
+  final int elapsedMinutes;
+
+  const LiveTaskMember({
+    required this.employeeId,
+    required this.fullName,
+    required this.jobTitle,
+    required this.departmentName,
+    required this.avatarColor,
+    required this.ticketId,
+    required this.ticketNumber,
+    required this.title,
+    required this.clientName,
+    required this.clientAddress,
+    required this.fieldStatus,
+    required this.priority,
+    this.startedTripAt,
+    this.arrivedAt,
+    this.workStartedAt,
+    required this.elapsedMinutes,
+  });
+
+  factory LiveTaskMember.fromJson(Map<String, dynamic> j) => LiveTaskMember(
+        employeeId: (j['employee_id'] as num?)?.toInt() ?? 0,
+        fullName: (j['full_name'] as String?) ?? '',
+        jobTitle: (j['job_title'] as String?) ?? '',
+        departmentName: (j['department_name'] as String?) ?? '',
+        avatarColor: (j['avatar_color'] as String?) ?? '#0F766E',
+        ticketId: (j['ticket_id'] as num?)?.toInt() ?? 0,
+        ticketNumber: (j['ticket_number'] as String?) ?? '',
+        title: (j['title'] as String?) ?? '',
+        clientName: (j['client_name'] as String?) ?? '',
+        clientAddress: (j['client_address'] as String?) ?? '',
+        fieldStatus: (j['field_status'] as String?) ?? 'started_trip',
+        priority: (j['priority'] as String?) ?? 'medium',
+        startedTripAt: j['started_trip_at'] as String?,
+        arrivedAt: j['arrived_at'] as String?,
+        workStartedAt: j['work_started_at'] as String?,
+        elapsedMinutes: (j['elapsed_minutes'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class LiveReturningMember {
+  final int employeeId;
+  final String fullName;
+  final String jobTitle;
+  final String departmentName;
+  final String avatarColor;
+  final int ticketId;
+  final String ticketNumber;
+  final String title;
+  final String clientName;
+  final String fieldStatus;
+  final String? departedAt;
+  final String? returningStartedAt;
+  final double? distanceKm;
+  final int? etaMinutes;
+  final String etaSource;
+  final String? lastLocationAt;
+  final double? currentLat;
+  final double? currentLng;
+
+  const LiveReturningMember({
+    required this.employeeId,
+    required this.fullName,
+    required this.jobTitle,
+    required this.departmentName,
+    required this.avatarColor,
+    required this.ticketId,
+    required this.ticketNumber,
+    required this.title,
+    required this.clientName,
+    required this.fieldStatus,
+    this.departedAt,
+    this.returningStartedAt,
+    this.distanceKm,
+    this.etaMinutes,
+    required this.etaSource,
+    this.lastLocationAt,
+    this.currentLat,
+    this.currentLng,
+  });
+
+  factory LiveReturningMember.fromJson(Map<String, dynamic> j) => LiveReturningMember(
+        employeeId: (j['employee_id'] as num?)?.toInt() ?? 0,
+        fullName: (j['full_name'] as String?) ?? '',
+        jobTitle: (j['job_title'] as String?) ?? '',
+        departmentName: (j['department_name'] as String?) ?? '',
+        avatarColor: (j['avatar_color'] as String?) ?? '#B45309',
+        ticketId: (j['ticket_id'] as num?)?.toInt() ?? 0,
+        ticketNumber: (j['ticket_number'] as String?) ?? '',
+        title: (j['title'] as String?) ?? '',
+        clientName: (j['client_name'] as String?) ?? '',
+        fieldStatus: (j['field_status'] as String?) ?? 'departed',
+        departedAt: j['departed_at'] as String?,
+        returningStartedAt: j['returning_started_at'] as String?,
+        distanceKm: (j['distance_km'] as num?)?.toDouble(),
+        etaMinutes: (j['eta_minutes'] as num?)?.toInt(),
+        etaSource: (j['eta_source'] as String?) ?? 'unknown',
+        lastLocationAt: j['last_location_at'] as String?,
+        currentLat: (j['current_lat'] as num?)?.toDouble(),
+        currentLng: (j['current_lng'] as num?)?.toDouble(),
+      );
+}
+
+class LivePresenceData {
+  final int inOfficeCount;
+  final int onTaskCount;
+  final int returningCount;
+  final int? nearestEtaMinutes;
+  final int avgSpeedKmh;
+  final bool hasGeofence;
+  final String geofenceName;
+  final List<LiveOfficeMember> inOffice;
+  final List<LiveTaskMember> onTask;
+  final List<LiveReturningMember> returning;
+
+  const LivePresenceData({
+    required this.inOfficeCount,
+    required this.onTaskCount,
+    required this.returningCount,
+    this.nearestEtaMinutes,
+    required this.avgSpeedKmh,
+    required this.hasGeofence,
+    required this.geofenceName,
+    required this.inOffice,
+    required this.onTask,
+    required this.returning,
+  });
+
+  factory LivePresenceData.fromJson(Map<String, dynamic> j) {
+    final s = (j['summary'] as Map<String, dynamic>?) ?? {};
+    final officeList = (j['in_office'] as List<dynamic>? ?? [])
+        .map((e) => LiveOfficeMember.fromJson(e as Map<String, dynamic>))
+        .toList();
+    final taskList = (j['on_task'] as List<dynamic>? ?? [])
+        .map((e) => LiveTaskMember.fromJson(e as Map<String, dynamic>))
+        .toList();
+    final retList = (j['returning'] as List<dynamic>? ?? [])
+        .map((e) => LiveReturningMember.fromJson(e as Map<String, dynamic>))
+        .toList();
+    return LivePresenceData(
+      inOfficeCount: (s['in_office_count'] as num?)?.toInt() ?? officeList.length,
+      onTaskCount: (s['on_task_count'] as num?)?.toInt() ?? taskList.length,
+      returningCount: (s['returning_count'] as num?)?.toInt() ?? retList.length,
+      nearestEtaMinutes: (s['nearest_eta_minutes'] as num?)?.toInt(),
+      avgSpeedKmh: (s['avg_speed_kmh'] as num?)?.toInt() ?? 35,
+      hasGeofence: s['has_geofence'] == true,
+      geofenceName: (s['geofence_name'] as String?) ?? '',
+      inOffice: officeList,
+      onTask: taskList,
+      returning: retList,
+    );
+  }
+}

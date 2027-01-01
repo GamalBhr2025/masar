@@ -40,7 +40,7 @@ async function api(path, { method = 'GET', token, body } = {}) {
 test('health v2 and login for admin/supervisor/agent', async () => {
   const health = await api('/api/health');
   assert.equal(health.status, 200);
-  assert.equal(health.data.version, '2.30.0');
+  assert.equal(health.data.version, '2.32.0');
 
   const a = await api('/api/auth/login', {
     method: 'POST',
@@ -1596,6 +1596,94 @@ test('v2.27.0: owner-only approve_registrations lock, attendance cutoff rules, a
     token: ownerTok,
     body: { latest_check_in_time: '', latest_check_out_time: '' },
   });
+});
+
+test('29. Live presence counts, returning ETA, and auto-return inside geofence', async () => {
+  const loginRes = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'owner.recovered@masar.local', password: 'RecoveredPassword#1' },
+  });
+  assert.equal(loginRes.status, 200);
+  const adminTok = loginRes.data.token;
+
+  const techLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'supervisor@masar.local', password: 'Masar@2026' },
+  });
+  assert.equal(techLogin.status, 200);
+  const techTok = techLogin.data.token;
+  const techId = techLogin.data.user.id;
+
+  // Configure active geofence
+  const geoRes = await api('/api/geofence', {
+    method: 'PUT',
+    token: adminTok,
+    body: {
+      name: 'المقر الرئيسي',
+      address: 'الرياض',
+      lat: 24.7136,
+      lng: 46.6753,
+      radius_meters: 250,
+    },
+  });
+  assert.equal(geoRes.status, 200);
+
+  // Create a ticket assigned to sara
+  const ticketRes = await api('/api/tickets', {
+    method: 'POST',
+    token: adminTok,
+    body: {
+      title: 'فحص شبكة اختباري',
+      description: 'اختبار التواجد اللحظي',
+      priority: 'high',
+      requester_name: 'عميل اختباري',
+      assignee_id: techId,
+    },
+  });
+  assert.equal(ticketRes.status, 201);
+  const ticketId = ticketRes.data.ticket.id;
+
+  // Transition to work_started -> appears in on_task
+  const startRes = await api(`/api/tickets/${ticketId}/field-status`, {
+    method: 'POST',
+    token: techTok,
+    body: { field_status: 'work_started', lat: 24.79, lng: 46.72 },
+  });
+  assert.equal(startRes.status, 200);
+
+  const p1 = await api('/api/dashboard/live-presence', { token: adminTok });
+  assert.equal(p1.status, 200);
+  assert.ok(p1.data.summary.on_task_count >= 1);
+  assert.ok(p1.data.on_task.some((x) => x.employee_id === techId && x.ticket_id === ticketId));
+
+  // Transition to returning_to_company (~10km away, manual ETA 18 min)
+  const retRes = await api(`/api/tickets/${ticketId}/field-status`, {
+    method: 'POST',
+    token: techTok,
+    body: { field_status: 'returning_to_company', return_eta_minutes: 18, lat: 24.79, lng: 46.72 },
+  });
+  assert.equal(retRes.status, 200);
+
+  const p2 = await api('/api/dashboard/live-presence', { token: adminTok });
+  assert.equal(p2.status, 200);
+  const retEntry = p2.data.returning.find((x) => x.employee_id === techId && x.ticket_id === ticketId);
+  assert.ok(retEntry, 'technician should appear in returning list');
+  assert.equal(retEntry.eta_source, 'manual');
+  assert.ok(retEntry.eta_minutes >= 1 && retEntry.eta_minutes <= 18);
+  assert.ok(p2.data.summary.nearest_eta_minutes !== null);
+
+  // Move technician inside company geofence -> auto-transitions returning_to_company to returned_to_company
+  const locRes = await api(`/api/employees/${techId}/location`, {
+    method: 'PATCH',
+    token: techTok,
+    body: { lat: 24.7136, lng: 46.6753 },
+  });
+  assert.equal(locRes.status, 200);
+  assert.ok(locRes.data.auto_returned_tickets >= 1);
+
+  const p3 = await api('/api/dashboard/live-presence', { token: adminTok });
+  assert.equal(p3.status, 200);
+  assert.ok(!p3.data.returning.some((x) => x.ticket_id === ticketId));
 });
 
 

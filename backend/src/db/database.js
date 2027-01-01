@@ -414,6 +414,9 @@ export function migrate(db) {
   ensureColumn(db, 'attendance', 'check_out_review_note', "TEXT DEFAULT ''");
   ensureColumn(db, 'attendance', 'check_out_reviewed_by', 'INTEGER');
   ensureColumn(db, 'attendance', 'check_out_reviewed_at', 'TEXT');
+  ensureColumn(db, 'tickets', 'returning_started_at', 'TEXT');
+  ensureColumn(db, 'tickets', 'returned_to_company_at', 'TEXT');
+  ensureColumn(db, 'tickets', 'return_eta_minutes', 'INTEGER');
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS task_spare_parts (

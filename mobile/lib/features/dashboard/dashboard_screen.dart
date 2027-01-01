@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import '../../core/models/models.dart';
 import '../../core/services/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common_widgets.dart';
 import '../tickets/ticket_detail_screen.dart';
+import 'live_presence_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   final MasarApiClient api;
@@ -29,13 +31,47 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   DashboardData? _data;
+  LivePresenceData? _presence;
   bool _loading = true;
   String? _error;
+  Timer? _presenceTimer;
+
+  bool get _canViewPresence {
+    final u = widget.currentUser;
+    return u.isOwner ||
+        u.role == 'admin' ||
+        u.role == 'supervisor' ||
+        u.can('view_all_attendance') ||
+        u.can('view_map') ||
+        u.can('monitor_all_orders') ||
+        u.can('manage_tasks');
+  }
 
   @override
   void initState() {
     super.initState();
     _load();
+    if (_canViewPresence) {
+      _presenceTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+        if (mounted) _loadPresenceOnly();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _presenceTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadPresenceOnly() async {
+    try {
+      final p = await widget.api.getLivePresence();
+      if (!mounted) return;
+      setState(() => _presence = p);
+    } catch (_) {
+      // Ignore gracefully if older server lacks /api/dashboard/live-presence
+    }
   }
 
   Future<void> _load() async {
@@ -48,12 +84,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (!mounted) return;
       widget.onUnreadChanged(data.unreadNotifications);
       setState(() => _data = data);
+      if (_canViewPresence) {
+        await _loadPresenceOnly();
+      }
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  void _openPresenceTab(int tabIndex) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => LivePresenceScreen(
+          api: widget.api,
+          currentUser: widget.currentUser,
+          initialTab: tabIndex,
+          initialData: _presence,
+        ),
+      ),
+    ).then((_) {
+      if (mounted && _canViewPresence) _loadPresenceOnly();
+    });
   }
 
   @override
@@ -127,6 +181,50 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ],
             ),
           ),
+          if (_canViewPresence) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _PresenceShortcutCard(
+                    title: 'داخل الشركة',
+                    count: _presence?.inOfficeCount ?? 0,
+                    subtitle: 'متواجد الآن',
+                    icon: Icons.business_rounded,
+                    color: AppColors.success,
+                    bgColor: AppColors.successSoft,
+                    onTap: () => _openPresenceTab(0),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _PresenceShortcutCard(
+                    title: 'في مهام',
+                    count: _presence?.onTaskCount ?? 0,
+                    subtitle: 'ميدانياً الآن',
+                    icon: Icons.engineering_rounded,
+                    color: AppColors.info,
+                    bgColor: AppColors.infoSoft,
+                    onTap: () => _openPresenceTab(1),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _PresenceShortcutCard(
+                    title: 'في طريق العودة',
+                    count: _presence?.returningCount ?? 0,
+                    subtitle: _presence?.nearestEtaMinutes != null
+                        ? 'الأقرب: ${_presence!.nearestEtaMinutes} د'
+                        : 'اضغط للتفاصيل',
+                    icon: Icons.directions_car_filled_rounded,
+                    color: AppColors.warning,
+                    bgColor: AppColors.warningSoft,
+                    onTap: () => _openPresenceTab(2),
+                  ),
+                ),
+              ],
+            ),
+          ],
           if (ui.showDashboardKpis) ...[
             const SizedBox(height: 16),
             GridView.count(
@@ -380,6 +478,86 @@ class _HeaderMetric extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _PresenceShortcutCard extends StatelessWidget {
+  final String title;
+  final int count;
+  final String subtitle;
+  final IconData icon;
+  final Color color;
+  final Color bgColor;
+  final VoidCallback onTap;
+
+  const _PresenceShortcutCard({
+    required this.title,
+    required this.count,
+    required this.subtitle,
+    required this.icon,
+    required this.color,
+    required this.bgColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: bgColor,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: color.withValues(alpha: 0.25)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Icon(icon, color: color, size: 20),
+                  Text(
+                    '$count',
+                    style: TextStyle(
+                      color: color,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: color.withValues(alpha: 0.8),
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -1,6 +1,6 @@
 import { parseDepartmentSettings, requireAuth, requirePermission, requireRoles, sanitizeEmployee } from '../middleware/auth.js';
 import { hashPassword } from '../utils/crypto.js';
-import { isValidCoord } from '../utils/geo.js';
+import { haversineMeters, isValidCoord } from '../utils/geo.js';
 import { HttpError, nowIso, readJsonBody, requireFields, sendJson } from '../utils/http.js';
 import {
   ALL_PERMISSION_KEYS,
@@ -375,6 +375,30 @@ export function registerEmployeeRoutes(router) {
     ctx.db
       .prepare('UPDATE employees SET current_lat = ?, current_lng = ?, location_updated_at = ? WHERE id = ?')
       .run(lat, lng, now, id);
-    sendJson(ctx.res, 200, { lat, lng, location_updated_at: now });
+
+    let autoReturnedTickets = 0;
+    const zone = ctx.db
+      .prepare('SELECT lat, lng, radius_meters FROM geofence_zones WHERE is_active = 1 ORDER BY id ASC LIMIT 1')
+      .get();
+    if (zone && isValidCoord(Number(zone.lat), Number(zone.lng))) {
+      const dist = haversineMeters(lat, lng, Number(zone.lat), Number(zone.lng));
+      if (dist <= Number(zone.radius_meters || 200)) {
+        const res = ctx.db
+          .prepare(`
+            UPDATE tickets
+            SET field_status = 'returned_to_company',
+                returned_to_company_at = ?,
+                return_eta_minutes = 0,
+                updated_at = ?
+            WHERE assignee_id = ?
+              AND field_status = 'returning_to_company'
+              AND returned_to_company_at IS NULL
+          `)
+          .run(now, now, id);
+        autoReturnedTickets = res.changes || 0;
+      }
+    }
+
+    sendJson(ctx.res, 200, { lat, lng, location_updated_at: now, auto_returned_tickets: autoReturnedTickets });
   });
 }

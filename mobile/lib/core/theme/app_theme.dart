@@ -252,6 +252,8 @@ class MasarLabels {
     'paused_later',
     'completed',
     'departed',
+    'returning_to_company',
+    'returned_to_company',
   ];
 
   static String fieldStatus(String fs) => switch (fs) {
@@ -264,6 +266,8 @@ class MasarLabels {
         'paused_later' => 'استكمال لاحقاً',
         'completed' => 'تم إنهاء العمل',
         'departed' => 'التحرك من عند العميل',
+        'returning_to_company' => 'في طريق العودة للشركة',
+        'returned_to_company' => 'تم الوصول للشركة',
         _ => fs,
       };
 
@@ -276,7 +280,9 @@ class MasarLabels {
         'work_started' => AppColors.primary,
         'paused_later' => AppColors.warning,
         'completed' => AppColors.success,
-        'departed' => AppColors.success,
+        'departed' => AppColors.warning,
+        'returning_to_company' => AppColors.warning,
+        'returned_to_company' => AppColors.success,
         _ => AppColors.textSecondary,
       };
 

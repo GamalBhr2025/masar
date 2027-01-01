@@ -405,10 +405,59 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
       }
     }
 
+    int? returnEtaMinutes;
+    if (status == 'returning_to_company') {
+      if (!mounted) return;
+      final ctrl = TextEditingController();
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('في طريق العودة للشركة'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'سيتم حساب الوقت المتبقي تلقائياً من موقعك الحالي (GPS). يمكنك إدخال وقت تقريبي يدوي اختياري بالدقائق:',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'الوقت المتوقع للوصول (دقيقة - اختياري)',
+                  hintText: 'مثال: 20',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تأكيد التحرك')),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      final parsed = int.tryParse(ctrl.text.trim());
+      if (parsed != null && parsed > 0 && parsed <= 600) {
+        returnEtaMinutes = parsed;
+      }
+    }
+
     double? lat;
     double? lng;
     double? acc;
-    const checkpoints = {'started_trip', 'arrived', 'work_started', 'paused_later', 'completed', 'departed'};
+    const checkpoints = {
+      'started_trip',
+      'arrived',
+      'work_started',
+      'paused_later',
+      'completed',
+      'departed',
+      'returning_to_company',
+      'returned_to_company',
+    };
     if (checkpoints.contains(status)) {
       try {
         final pos = await LocationService.getCurrentPosition();
@@ -428,6 +477,7 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
         lat: lat,
         lng: lng,
         accuracyMeters: acc,
+        returnEtaMinutes: returnEtaMinutes,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1122,6 +1172,8 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
                                       'paused_later',
                                       'completed',
                                       'departed',
+                                      'returning_to_company',
+                                      'returned_to_company',
                                     ].map((st) {
                                       final active = t.fieldStatus == st;
                                       return ChoiceChip(

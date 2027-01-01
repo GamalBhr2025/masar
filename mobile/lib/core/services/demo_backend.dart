@@ -1028,6 +1028,118 @@ class MasarDemoBackend {
     );
   }
 
+  LivePresenceData getLivePresence() {
+    final now = DateTime.now();
+    final onTask = <LiveTaskMember>[];
+    final returning = <LiveReturningMember>[];
+    final onTaskIds = <int>{};
+    final returningIds = <int>{};
+
+    for (final t in _tickets) {
+      final assigneeId = t['assignee_id'] as int?;
+      if (assigneeId == null) continue;
+      final fs = (t['field_status'] as String?) ?? '';
+      final emp = _employees.where((e) => e.id == assigneeId).firstOrNull;
+      if (emp == null || emp.status == 'inactive') continue;
+
+      if (fs == 'started_trip' || fs == 'arrived' || fs == 'work_started') {
+        if (onTaskIds.add(assigneeId)) {
+          onTask.add(LiveTaskMember(
+            employeeId: emp.id,
+            fullName: emp.fullName,
+            jobTitle: emp.jobTitle,
+            departmentName: emp.departmentName ?? '',
+            avatarColor: emp.avatarColor,
+            ticketId: (t['id'] as num).toInt(),
+            ticketNumber: (t['ticket_number'] as String?) ?? '',
+            title: (t['title'] as String?) ?? '',
+            clientName: (t['requester_name'] as String?) ?? '',
+            clientAddress: (t['client_address'] as String?) ?? '',
+            fieldStatus: fs,
+            priority: (t['priority'] as String?) ?? 'medium',
+            startedTripAt: t['started_trip_at'] as String?,
+            arrivedAt: t['arrived_at'] as String?,
+            workStartedAt: t['work_started_at'] as String?,
+            elapsedMinutes: 25,
+          ));
+        }
+      } else if ((fs == 'returning_to_company' || fs == 'departed') &&
+          t['returned_to_company_at'] == null &&
+          !onTaskIds.contains(assigneeId) &&
+          returningIds.add(assigneeId)) {
+        double? distKm;
+        int? etaMin = (t['return_eta_minutes'] as num?)?.toInt();
+        String source = etaMin != null && etaMin > 0 ? 'manual' : 'unknown';
+        if (emp.currentLat != null && emp.currentLng != null) {
+          final meters = haversineMeters(emp.currentLat!, emp.currentLng!, _zone.lat, _zone.lng);
+          distKm = (meters / 100.0).round() / 10.0;
+          if (source == 'unknown') {
+            etaMin = ((distKm / 35.0) * 60.0).round().clamp(1, 600);
+            source = 'gps';
+          }
+        }
+        returning.add(LiveReturningMember(
+          employeeId: emp.id,
+          fullName: emp.fullName,
+          jobTitle: emp.jobTitle,
+          departmentName: emp.departmentName ?? '',
+          avatarColor: emp.avatarColor,
+          ticketId: (t['id'] as num).toInt(),
+          ticketNumber: (t['ticket_number'] as String?) ?? '',
+          title: (t['title'] as String?) ?? '',
+          clientName: (t['requester_name'] as String?) ?? '',
+          fieldStatus: fs,
+          departedAt: t['departed_at'] as String?,
+          returningStartedAt: t['returning_started_at'] as String?,
+          distanceKm: distKm,
+          etaMinutes: etaMin,
+          etaSource: source,
+          lastLocationAt: null,
+          currentLat: emp.currentLat,
+          currentLng: emp.currentLng,
+        ));
+      }
+    }
+
+    final inOffice = <LiveOfficeMember>[];
+    final today = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    for (final a in _attendance) {
+      if (a['work_date'] != today || a['check_out_at'] != null) continue;
+      final empId = (a['employee_id'] as num?)?.toInt();
+      if (empId == null || onTaskIds.contains(empId) || returningIds.contains(empId)) continue;
+      final emp = _employees.where((e) => e.id == empId).firstOrNull;
+      if (emp == null) continue;
+      inOffice.add(LiveOfficeMember(
+        employeeId: emp.id,
+        fullName: emp.fullName,
+        jobTitle: emp.jobTitle,
+        departmentName: emp.departmentName ?? '',
+        avatarColor: emp.avatarColor,
+        checkInAt: a['check_in_at'] as String?,
+        status: (a['status'] as String?) ?? 'present',
+        withinZone: a['within_zone'] == true || a['within_zone'] == 1,
+        approvalStatus: (a['approval_status'] as String?) ?? 'approved',
+        zoneName: (a['zone_name'] as String?) ?? '',
+        distanceMeters: (a['distance_meters'] as num?)?.toInt(),
+      ));
+    }
+
+    returning.sort((a, b) => (a.etaMinutes ?? 9999).compareTo(b.etaMinutes ?? 9999));
+    final nearestEta = returning.where((r) => r.etaMinutes != null).map((r) => r.etaMinutes).firstOrNull;
+    return LivePresenceData(
+      inOfficeCount: inOffice.length,
+      onTaskCount: onTask.length,
+      returningCount: returning.length,
+      nearestEtaMinutes: nearestEta,
+      avgSpeedKmh: 35,
+      hasGeofence: true,
+      geofenceName: _zone.name,
+      inOffice: inOffice,
+      onTask: onTask,
+      returning: returning,
+    );
+  }
+
   List<Department> getDepartments() => _departments;
   List<Shift> getShifts() => _shifts;
 
@@ -1376,6 +1488,7 @@ class MasarDemoBackend {
     double? lat,
     double? lng,
     double? accuracyMeters,
+    int? returnEtaMinutes,
   }) {
     final idx = _tickets.indexWhere((t) => t['id'] == id);
     final u = Map<String, dynamic>.from(_tickets[idx]);
@@ -1421,10 +1534,27 @@ class MasarDemoBackend {
       u['status'] = 'waiting';
     } else if (fieldStatus == 'completed' || fieldStatus == 'departed') {
       u['status'] = 'resolved';
+    } else if (fieldStatus == 'returning_to_company') {
+      u['returning_started_at'] = DateTime.now().toIso8601String();
+      if (returnEtaMinutes != null && returnEtaMinutes > 0) {
+        u['return_eta_minutes'] = returnEtaMinutes;
+      }
+    } else if (fieldStatus == 'returned_to_company') {
+      u['returned_to_company_at'] = DateTime.now().toIso8601String();
+      u['return_eta_minutes'] = 0;
     }
     _tickets[idx] = u;
 
-    const checkpoints = {'started_trip', 'arrived', 'work_started', 'paused_later', 'completed', 'departed'};
+    const checkpoints = {
+      'started_trip',
+      'arrived',
+      'work_started',
+      'paused_later',
+      'completed',
+      'departed',
+      'returning_to_company',
+      'returned_to_company',
+    };
     if (checkpoints.contains(fieldStatus)) {
       final emp = currentUser ?? _employees.first;
       final pLat = lat ?? emp.currentLat ?? _zone.lat;

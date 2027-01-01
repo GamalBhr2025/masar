@@ -186,6 +186,12 @@ class MasarApiClient {
     return DashboardData.fromJson(data);
   }
 
+  Future<LivePresenceData> getLivePresence() async {
+    if (_demo != null) return _demo!.getLivePresence();
+    final data = await _request('GET', '/api/dashboard/live-presence');
+    return LivePresenceData.fromJson(data);
+  }
+
   Future<GeofenceZone?> getGeofence() async {
     if (_demo != null) return _demo!.getGeofence();
     final data = await _request('GET', '/api/geofence');
@@ -453,6 +459,7 @@ class MasarApiClient {
     double? lat,
     double? lng,
     double? accuracyMeters,
+    int? returnEtaMinutes,
   }) async {
     if (_demo != null) {
       return _demo!.updateFieldStatus(
@@ -462,6 +469,7 @@ class MasarApiClient {
         lat: lat,
         lng: lng,
         accuracyMeters: accuracyMeters,
+        returnEtaMinutes: returnEtaMinutes,
       );
     }
     final body = <String, dynamic>{
@@ -472,6 +480,9 @@ class MasarApiClient {
       body['lat'] = lat;
       body['lng'] = lng;
       if (accuracyMeters != null) body['accuracy_meters'] = accuracyMeters;
+    }
+    if (returnEtaMinutes != null && returnEtaMinutes > 0) {
+      body['return_eta_minutes'] = returnEtaMinutes;
     }
     final data = await _request('POST', '/api/tickets/$id/field-status', body: body);
     return Ticket.fromJson(data['ticket'] as Map<String, dynamic>);
